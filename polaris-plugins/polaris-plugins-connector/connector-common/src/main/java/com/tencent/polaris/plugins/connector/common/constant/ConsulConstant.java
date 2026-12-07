@@ -53,6 +53,12 @@ public interface ConsulConstant {
         String WAIT_TIME_KEY = "waitTime";
 
         String CONSUL_ERROR_SLEEP_KEY = "consulErrorSleep";
+
+        /**
+         * Maximum number of refresh workers in each Consul event pool. If unset, the instance pool has no
+         * configured limit and other event pools default to 16 workers each.
+         */
+        String REFRESH_THREAD_POOL_SIZE_KEY = "refreshThreadPoolSize";
     }
 
 }

@@ -254,6 +254,7 @@ public class ConsulAPIConnector extends DestroyableServerConnector {
                 LOG.warn("delay string {} is not integer.", consulErrorSleepStr, e);
             }
         }
+        consulContext.setRefreshThreadPoolSize(parseRefreshThreadPoolSize(metadata));
 
         // init consul service
         consulServiceMap.put(ServiceEventKey.EventType.INSTANCE, new InstanceService(consulClient, consulRawClient, consulContext, "consul-instance", mapper));
@@ -268,6 +269,32 @@ public class ConsulAPIConnector extends DestroyableServerConnector {
         consulServiceMap.put(ServiceEventKey.EventType.TRAFFIC_MIRRORING, new MirroringService(consulClient, consulRawClient, consulContext, "consul-mirror", mapper));
         consulServiceMap.put(ServiceEventKey.EventType.FAULT_INJECTION, new FaultService(consulClient, consulRawClient, consulContext, "consul-fault", mapper));
         initialized = true;
+    }
+
+    /**
+     * Parse refresh thread pool size from connector metadata. Missing, blank, non-integer
+     * or non-positive values leave the limit unset so each event type can use its own default.
+     *
+     * @param metadata connector metadata
+     * @return configured maximum thread count, or zero if unset
+     */
+    static int parseRefreshThreadPoolSize(Map<String, String> metadata) {
+        int poolSize = 0;
+        if (metadata != null && metadata.containsKey(REFRESH_THREAD_POOL_SIZE_KEY)
+                && StringUtils.isNotBlank(metadata.get(REFRESH_THREAD_POOL_SIZE_KEY))) {
+            String poolSizeStr = metadata.get(REFRESH_THREAD_POOL_SIZE_KEY);
+            try {
+                int parsed = Integer.parseInt(poolSizeStr.trim());
+                if (parsed > 0) {
+                    poolSize = parsed;
+                } else {
+                    LOG.warn("refresh thread pool size {} is not positive; using per-event defaults.", poolSizeStr);
+                }
+            } catch (NumberFormatException e) {
+                LOG.warn("refresh thread pool size {} is not integer; using per-event defaults.", poolSizeStr);
+            }
+        }
+        return poolSize;
     }
 
     @Override

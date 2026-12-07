@@ -93,6 +93,31 @@ public class InstanceServiceTest {
         }
     }
 
+    /**
+     * 未配置刷新线程数时，实例发现不受其他事件的默认上限约束。
+     */
+    @Test
+    public void instanceExecutorHasNoConfiguredLimitByDefault() {
+        ThreadPoolExecutor executor = (ThreadPoolExecutor) instanceService.refreshExecutor;
+        Assertions.assertThat(executor.getMaximumPoolSize()).isEqualTo(Integer.MAX_VALUE);
+    }
+
+    /**
+     * 显式配置 16 时，实例发现使用该上限，不将它视为未配置。
+     */
+    @Test
+    public void explicitRefreshPoolSizeOverridesInstanceDefault() {
+        ConsulContext context = new ConsulContext();
+        context.setRefreshThreadPoolSize(16);
+        InstanceService configured = new InstanceService(null, null, context, "test-configured-instance", null);
+        try {
+            ThreadPoolExecutor executor = (ThreadPoolExecutor) configured.refreshExecutor;
+            Assertions.assertThat(executor.getMaximumPoolSize()).isEqualTo(16);
+        } finally {
+            configured.destroy();
+        }
+    }
+
     @Test
     public void firstQueryCompletesWhileEightPollsAreInFlight() throws Exception {
         startBlockingPolls();

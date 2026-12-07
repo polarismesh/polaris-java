@@ -30,6 +30,11 @@ import java.util.List;
  */
 public class ConsulContext {
 
+    /**
+     * Default maximum number of refresh workers for a non-instance Consul event type.
+     */
+    public static final int DEFAULT_REFRESH_THREAD_POOL_SIZE = 16;
+
     private ServerConnectorConfig connectorConfig;
 
     private String namespace;
@@ -65,6 +70,11 @@ public class ConsulContext {
      * with a custom HttpClient.
      */
     private int waitTime;
+
+    /**
+     * The configured limit for each event type's refresh executor. A non-positive value uses the event default.
+     */
+    private int refreshThreadPoolSize;
 
     public ConsulContext() {
         namespace = "";
@@ -193,6 +203,18 @@ public class ConsulContext {
 
     public void setWaitTime(int waitTime) {
         this.waitTime = waitTime;
+    }
+
+    public int getRefreshThreadPoolSize() {
+        return getRefreshThreadPoolSize(DEFAULT_REFRESH_THREAD_POOL_SIZE);
+    }
+
+    public int getRefreshThreadPoolSize(int defaultMaxThreads) {
+        return refreshThreadPoolSize > 0 ? refreshThreadPoolSize : defaultMaxThreads;
+    }
+
+    public void setRefreshThreadPoolSize(int refreshThreadPoolSize) {
+        this.refreshThreadPoolSize = refreshThreadPoolSize;
     }
 
     public String getNamespaceType() {
