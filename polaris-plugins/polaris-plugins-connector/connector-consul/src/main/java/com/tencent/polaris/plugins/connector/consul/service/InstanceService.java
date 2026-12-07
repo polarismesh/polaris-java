@@ -39,11 +39,13 @@ import com.tencent.polaris.api.plugin.server.ServerEvent;
 import com.tencent.polaris.api.utils.CollectionUtils;
 import com.tencent.polaris.api.utils.StringUtils;
 import com.tencent.polaris.api.utils.TimeUtils;
+import com.tencent.polaris.client.util.NamedThreadFactory;
 import com.tencent.polaris.logging.LoggerFactory;
 import com.tencent.polaris.metadata.core.constant.TsfMetadataConstants;
 import com.tencent.polaris.metadata.core.manager.CalleeMetadataContainerGroup;
 import com.tencent.polaris.plugins.connector.common.ServiceUpdateTask;
 import com.tencent.polaris.plugins.connector.common.constant.ConsulConstant;
+import com.tencent.polaris.plugins.connector.common.constant.ServiceUpdateTaskConstant.Type;
 import com.tencent.polaris.plugins.connector.consul.ConsulContext;
 import com.tencent.polaris.specification.api.v1.model.ModelProto;
 import com.tencent.polaris.specification.api.v1.service.manage.ResponseProto;
@@ -54,6 +56,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static com.ecwid.consul.json.GsonFactory.getGson;
 import static com.tencent.polaris.api.config.plugin.DefaultPlugins.SERVER_CONNECTOR_CONSUL;
@@ -66,6 +72,8 @@ import static com.tencent.polaris.plugins.connector.consul.ConsulServerUtils.get
 public class InstanceService extends ConsulService {
 
     private static final Logger LOG = LoggerFactory.getLogger(InstanceService.class);
+    private static final int MAX_INSTANCE_WORKERS = Integer.MAX_VALUE;
+    private static final long WORKER_KEEP_ALIVE_SECONDS = 60L;
     // consul origin key, 10 位时间戳
     private final static String TSF_CREATION_TIME_KEY = "TSF_CREATION_TIME";
     // 保持和 f/g/h 版本一致, 13 位时间戳
@@ -75,7 +83,36 @@ public class InstanceService extends ConsulService {
 
     public InstanceService(ConsulClient consulClient, ConsulRawClient consulRawClient, ConsulContext consulContext,
                            String threadName, ObjectMapper mapper) {
-        super(consulClient, consulRawClient, consulContext, threadName, mapper);
+        super(consulClient, consulRawClient, consulContext, mapper,
+                new ThreadPoolExecutor(0, MAX_INSTANCE_WORKERS, WORKER_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS,
+                        new SynchronousQueue<>(), new NamedThreadFactory(threadName)));
+    }
+
+    @Override
+    public void asyncSendRequest(ServiceUpdateTask serviceUpdateTask) {
+        if (isDestroyed()) {
+            return;
+        }
+        try {
+            super.asyncSendRequest(serviceUpdateTask);
+        } catch (RejectedExecutionException exception) {
+            handleRejectedRequest(serviceUpdateTask);
+        }
+    }
+
+    private void handleRejectedRequest(ServiceUpdateTask serviceUpdateTask) {
+        if (isDestroyed() || refreshExecutor.isShutdown() || serviceUpdateTask.getTaskType() == Type.TERMINATED) {
+            return;
+        }
+        String message = String.format("Consul instance query executor is full (max workers: %d), could not submit %s",
+                MAX_INSTANCE_WORKERS, serviceUpdateTask.getServiceEventKey());
+        LOG.warn(message);
+        PolarisException error = new PolarisException(ErrorCode.INTERNAL_ERROR, message);
+        ServerEvent event = new ServerEvent(serviceUpdateTask.getServiceEventKey(), null, error, SERVER_CONNECTOR_CONSUL);
+        if (!serviceUpdateTask.notifyServerEvent(event) && serviceUpdateTask.getTaskType() == Type.FIRST
+                && !isDestroyed()) {
+            serviceUpdateTask.addUpdateTaskSet();
+        }
     }
 
     @Override

@@ -54,12 +54,17 @@ public abstract class ConsulService extends Destroyable {
 
     public ConsulService(ConsulClient consulClient, ConsulRawClient consulRawClient, ConsulContext consulContext,
                          String threadName, ObjectMapper mapper) {
+        this(consulClient, consulRawClient, consulContext, mapper,
+                Executors.newFixedThreadPool(8, new NamedThreadFactory(threadName)));
+    }
+
+    ConsulService(ConsulClient consulClient, ConsulRawClient consulRawClient, ConsulContext consulContext,
+                  ObjectMapper mapper, ExecutorService refreshExecutor) {
         this.consulClient = consulClient;
         this.consulRawClient = consulRawClient;
         this.consulContext = consulContext;
         this.mapper = mapper;
-        NamedThreadFactory threadFactory = new NamedThreadFactory(threadName);
-        this.refreshExecutor = Executors.newFixedThreadPool(8, threadFactory);
+        this.refreshExecutor = refreshExecutor;
     }
 
     public void asyncSendRequest(ServiceUpdateTask serviceUpdateTask) {
