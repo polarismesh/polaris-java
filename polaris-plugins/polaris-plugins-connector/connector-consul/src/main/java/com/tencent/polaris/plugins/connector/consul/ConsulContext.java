@@ -19,7 +19,6 @@ package com.tencent.polaris.plugins.connector.consul;
 
 import com.ecwid.consul.v1.agent.model.NewService;
 import com.tencent.polaris.api.config.global.ServerConnectorConfig;
-
 import java.util.LinkedList;
 import java.util.List;
 
@@ -33,7 +32,9 @@ public class ConsulContext {
     /**
      * Default maximum number of refresh workers for a non-instance Consul event type.
      */
-    public static final int DEFAULT_REFRESH_THREAD_POOL_SIZE = 16;
+    public static final int DEFAULT_REFRESH_THREAD_POOL_SIZE = 8;
+
+    public static final int DEFAULT_INSTANCE_REFRESH_THREAD_POOL_SIZE = 256;
 
     private ServerConnectorConfig connectorConfig;
 
@@ -72,7 +73,7 @@ public class ConsulContext {
     private int waitTime;
 
     /**
-     * The configured limit for each event type's refresh executor. A non-positive value uses the event default.
+     * The configured limit for each non-instance refresh executor. A non-positive value uses the default.
      */
     private int refreshThreadPoolSize;
 
@@ -206,11 +207,7 @@ public class ConsulContext {
     }
 
     public int getRefreshThreadPoolSize() {
-        return getRefreshThreadPoolSize(DEFAULT_REFRESH_THREAD_POOL_SIZE);
-    }
-
-    public int getRefreshThreadPoolSize(int defaultMaxThreads) {
-        return refreshThreadPoolSize > 0 ? refreshThreadPoolSize : defaultMaxThreads;
+        return refreshThreadPoolSize > 0 ? refreshThreadPoolSize : DEFAULT_REFRESH_THREAD_POOL_SIZE;
     }
 
     public void setRefreshThreadPoolSize(int refreshThreadPoolSize) {

@@ -35,8 +35,8 @@ public class ConsulContextTest {
         // Act：读取刷新线程池大小
         int poolSize = consulContext.getRefreshThreadPoolSize();
 
-        // Assert：非实例事件默认值为 16
-        Assertions.assertThat(poolSize).isEqualTo(16);
+        // Assert：非实例事件默认值为 8
+        Assertions.assertThat(poolSize).isEqualTo(8);
     }
 
     @Test

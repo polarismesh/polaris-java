@@ -63,8 +63,8 @@ public class ConsulServiceTest {
         // Arrange & Act：使用默认上下文创建服务
         consulService = new TestConsulService(new ConsulContext(), null);
 
-        // Assert：默认上限为 16
-        assertPoolSize(16);
+        // Assert：默认上限为 8
+        assertPoolSize(8);
     }
 
     @Test
@@ -119,13 +119,13 @@ public class ConsulServiceTest {
     }
 
     /**
-     * 默认路由池的 16 个工作线程都在执行时，额外的首拉应交回原有周期调度，而不是排队。
+     * 默认路由池的 8 个工作线程都在执行时，额外的首拉应交回原有周期调度，而不是排队。
      */
     @Test
     public void testAsyncSendRequest_defaultPoolSize_extraTaskReturnsToPeriodicScheduling() throws InterruptedException {
-        CountDownLatch startedLatch = new CountDownLatch(16);
+        CountDownLatch startedLatch = new CountDownLatch(8);
         consulService = new TestConsulService(new ConsulContext(), startedLatch);
-        submitTasks(16);
+        submitTasks(8);
         Assertions.assertThat(startedLatch.await(5, TimeUnit.SECONDS)).isTrue();
         ServiceUpdateTask extraTask = Mockito.mock(ServiceUpdateTask.class);
         ServiceEventKey key = new ServiceEventKey(new ServiceKey("test", "target"), ServiceEventKey.EventType.ROUTING);
@@ -134,7 +134,7 @@ public class ConsulServiceTest {
 
         consulService.asyncSendRequest(extraTask);
 
-        Assertions.assertThat(executor().getActiveCount()).isEqualTo(16);
+        Assertions.assertThat(executor().getActiveCount()).isEqualTo(8);
         Assertions.assertThat(executor().getQueue()).isEmpty();
         ArgumentCaptor<ServerEvent> event = ArgumentCaptor.forClass(ServerEvent.class);
         Mockito.verify(extraTask).notifyServerEvent(event.capture());

@@ -64,18 +64,16 @@ public abstract class ConsulService extends Destroyable {
 
     public ConsulService(ConsulClient consulClient, ConsulRawClient consulRawClient, ConsulContext consulContext,
                          String threadName, ObjectMapper mapper) {
-        this(consulClient, consulRawClient, consulContext, threadName, mapper,
-                ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
+        this(consulClient, consulRawClient, consulContext, threadName, mapper, consulContext == null
+                ? ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE : consulContext.getRefreshThreadPoolSize());
     }
 
     ConsulService(ConsulClient consulClient, ConsulRawClient consulRawClient, ConsulContext consulContext,
-                  String threadName, ObjectMapper mapper, int defaultMaxThreads) {
+                  String threadName, ObjectMapper mapper, int maxThreads) {
         this.consulClient = consulClient;
         this.consulRawClient = consulRawClient;
         this.consulContext = consulContext;
         this.mapper = mapper;
-        int maxThreads = consulContext == null ? defaultMaxThreads
-                : consulContext.getRefreshThreadPoolSize(defaultMaxThreads);
         this.refreshExecutor = new ThreadPoolExecutor(0, maxThreads, WORKER_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS,
                 new SynchronousQueue<>(), new NamedThreadFactory(threadName));
         LOG.debug("Consul service {} refresh thread pool maximum is {}.", threadName, maxThreads);

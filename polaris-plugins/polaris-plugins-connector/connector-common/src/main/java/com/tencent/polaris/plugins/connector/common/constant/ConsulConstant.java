@@ -55,8 +55,8 @@ public interface ConsulConstant {
         String CONSUL_ERROR_SLEEP_KEY = "consulErrorSleep";
 
         /**
-         * Maximum number of refresh workers in each Consul event pool. If unset, the instance pool has no
-         * configured limit and other event pools default to 16 workers each.
+         * Maximum number of refresh workers in each non-instance Consul event pool. Defaults to 8 workers per
+         * pool when unset. The instance pool always uses {@link Integer#MAX_VALUE}.
          */
         String REFRESH_THREAD_POOL_SIZE_KEY = "refreshThreadPoolSize";
     }

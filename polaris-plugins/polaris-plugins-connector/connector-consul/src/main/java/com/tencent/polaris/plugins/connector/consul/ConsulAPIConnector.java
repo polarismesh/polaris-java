@@ -272,8 +272,8 @@ public class ConsulAPIConnector extends DestroyableServerConnector {
     }
 
     /**
-     * Parse refresh thread pool size from connector metadata. Missing, blank, non-integer
-     * or non-positive values leave the limit unset so each event type can use its own default.
+     * Parse the non-instance refresh pool size from connector metadata. Missing, blank,
+     * non-integer or non-positive values leave the limit unset.
      *
      * @param metadata connector metadata
      * @return configured maximum thread count, or zero if unset
@@ -288,10 +288,10 @@ public class ConsulAPIConnector extends DestroyableServerConnector {
                 if (parsed > 0) {
                     poolSize = parsed;
                 } else {
-                    LOG.warn("refresh thread pool size {} is not positive; using per-event defaults.", poolSizeStr);
+                    LOG.warn("refresh thread pool size {} is not positive; using the default.", poolSizeStr);
                 }
             } catch (NumberFormatException e) {
-                LOG.warn("refresh thread pool size {} is not integer; using per-event defaults.", poolSizeStr);
+                LOG.warn("refresh thread pool size {} is not integer; using the default.", poolSizeStr);
             }
         }
         return poolSize;

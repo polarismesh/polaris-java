@@ -28,6 +28,7 @@ import com.tencent.polaris.api.pojo.ServiceKey;
 import com.tencent.polaris.plugins.connector.common.ServiceUpdateTask;
 import com.tencent.polaris.plugins.connector.common.constant.ServiceUpdateTaskConstant.Type;
 import com.tencent.polaris.plugins.connector.consul.ConsulContext;
+import com.tencent.polaris.plugins.connector.consul.service.router.RoutingService;
 import com.tencent.polaris.specification.api.v1.service.manage.ResponseProto.DiscoverResponse;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
@@ -103,17 +104,22 @@ public class InstanceServiceTest {
     }
 
     /**
-     * 显式配置 16 时，实例发现使用该上限，不将它视为未配置。
+     * 通用上限只约束路由等非实例事件；实例发现仍使用独立的最大上限和线程池。
      */
     @Test
-    public void explicitRefreshPoolSizeOverridesInstanceDefault() {
+    public void configuredRefreshPoolSizeDoesNotLimitInstanceExecutor() {
         ConsulContext context = new ConsulContext();
-        context.setRefreshThreadPoolSize(16);
+        context.setRefreshThreadPoolSize(1);
         InstanceService configured = new InstanceService(null, null, context, "test-configured-instance", null);
+        RoutingService routing = new RoutingService(null, null, context, "test-configured-routing", null);
         try {
-            ThreadPoolExecutor executor = (ThreadPoolExecutor) configured.refreshExecutor;
-            Assertions.assertThat(executor.getMaximumPoolSize()).isEqualTo(16);
+            ThreadPoolExecutor instanceExecutor = (ThreadPoolExecutor) configured.refreshExecutor;
+            ThreadPoolExecutor routingExecutor = (ThreadPoolExecutor) routing.refreshExecutor;
+            Assertions.assertThat(instanceExecutor).isNotSameAs(routingExecutor);
+            Assertions.assertThat(instanceExecutor.getMaximumPoolSize()).isEqualTo(Integer.MAX_VALUE);
+            Assertions.assertThat(routingExecutor.getMaximumPoolSize()).isEqualTo(1);
         } finally {
+            routing.destroy();
             configured.destroy();
         }
     }
