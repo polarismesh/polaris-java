@@ -52,6 +52,7 @@ import java.util.concurrent.TimeUnit;
 public class InstanceServiceTest {
 
     private static final int BLOCKING_POLLS = 8;
+    private static final int EXPECTED_INSTANCE_POOL_MAXIMUM = 256;
     private static final String TARGET = "target";
     private static final String WATCH_PREFIX = "watch-";
     private static final String HEALTH_PATH = "/v1/health/service/";
@@ -95,16 +96,16 @@ public class InstanceServiceTest {
     }
 
     /**
-     * 未配置刷新线程数时，实例发现不受其他事件的默认上限约束。
+     * 未配置刷新线程数时，实例发现池使用独立的默认上限 256。
      */
     @Test
-    public void instanceExecutorHasNoConfiguredLimitByDefault() {
+    public void instanceExecutorUsesItsOwnDefaultMaximum() {
         ThreadPoolExecutor executor = (ThreadPoolExecutor) instanceService.refreshExecutor;
-        Assertions.assertThat(executor.getMaximumPoolSize()).isEqualTo(Integer.MAX_VALUE);
+        Assertions.assertThat(executor.getMaximumPoolSize()).isEqualTo(EXPECTED_INSTANCE_POOL_MAXIMUM);
     }
 
     /**
-     * 通用上限只约束路由等非实例事件；实例发现仍使用独立的最大上限和线程池。
+     * 通用上限设为 1 时只约束路由池；实例发现仍使用独立线程池，上限保持 256。
      */
     @Test
     public void configuredRefreshPoolSizeDoesNotLimitInstanceExecutor() {
@@ -116,7 +117,7 @@ public class InstanceServiceTest {
             ThreadPoolExecutor instanceExecutor = (ThreadPoolExecutor) configured.refreshExecutor;
             ThreadPoolExecutor routingExecutor = (ThreadPoolExecutor) routing.refreshExecutor;
             Assertions.assertThat(instanceExecutor).isNotSameAs(routingExecutor);
-            Assertions.assertThat(instanceExecutor.getMaximumPoolSize()).isEqualTo(Integer.MAX_VALUE);
+            Assertions.assertThat(instanceExecutor.getMaximumPoolSize()).isEqualTo(EXPECTED_INSTANCE_POOL_MAXIMUM);
             Assertions.assertThat(routingExecutor.getMaximumPoolSize()).isEqualTo(1);
         } finally {
             routing.destroy();
