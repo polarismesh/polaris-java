@@ -19,7 +19,6 @@ package com.tencent.polaris.plugins.connector.consul;
 
 import com.ecwid.consul.v1.agent.model.NewService;
 import com.tencent.polaris.api.config.global.ServerConnectorConfig;
-
 import java.util.LinkedList;
 import java.util.List;
 
@@ -31,9 +30,11 @@ import java.util.List;
 public class ConsulContext {
 
     /**
-     * Default thread pool size of the refresh executor in each consul service.
+     * Default maximum number of refresh workers for a non-instance Consul event type.
      */
     public static final int DEFAULT_REFRESH_THREAD_POOL_SIZE = 8;
+
+    public static final int DEFAULT_INSTANCE_REFRESH_THREAD_POOL_SIZE = 256;
 
     private ServerConnectorConfig connectorConfig;
 
@@ -72,10 +73,7 @@ public class ConsulContext {
     private int waitTime;
 
     /**
-     * The thread pool size of the refresh executor, defaults to 8. Each consul service
-     * (one per event type) holds its own pool. A blocking query occupies a thread for up
-     * to {@link #waitTime} seconds, so once the number of subscribed services exceeds this
-     * value, new refresh tasks have to wait in the queue.
+     * The configured limit for each non-instance refresh executor. A non-positive value uses the default.
      */
     private int refreshThreadPoolSize;
 
@@ -93,7 +91,6 @@ public class ConsulContext {
         queryPassing = true;
         consulErrorSleep = 60000L;
         waitTime = 55;
-        refreshThreadPoolSize = DEFAULT_REFRESH_THREAD_POOL_SIZE;
         namespaceType = "";
     }
 
@@ -210,7 +207,7 @@ public class ConsulContext {
     }
 
     public int getRefreshThreadPoolSize() {
-        return refreshThreadPoolSize;
+        return refreshThreadPoolSize > 0 ? refreshThreadPoolSize : DEFAULT_REFRESH_THREAD_POOL_SIZE;
     }
 
     public void setRefreshThreadPoolSize(int refreshThreadPoolSize) {

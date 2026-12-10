@@ -34,74 +34,69 @@ public class ConsulAPIConnectorRefreshPoolSizeTest {
     private static final String KEY = ConsulConstant.MetadataMapKey.REFRESH_THREAD_POOL_SIZE_KEY;
 
     @Test
-    public void testParseRefreshThreadPoolSize_keyAbsent_returnDefault() {
+    public void testParseRefreshThreadPoolSize_keyAbsent_leaveUnset() {
         // Arrange：metadata 中没有该配置项
         Map<String, String> metadata = new HashMap<>();
 
         // Act：解析线程池大小
         int poolSize = ConsulAPIConnector.parseRefreshThreadPoolSize(metadata);
 
-        // Assert：返回默认值
-        Assertions.assertThat(poolSize).isEqualTo(ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
+        // Assert：未配置，由各事件使用默认值
+        Assertions.assertThat(poolSize).isZero();
     }
 
     @Test
-    public void testParseRefreshThreadPoolSize_nullMetadata_returnDefault() {
+    public void testParseRefreshThreadPoolSize_nullMetadata_leaveUnset() {
         // Act：metadata 为 null 时解析
         int poolSize = ConsulAPIConnector.parseRefreshThreadPoolSize(null);
 
-        // Assert：返回默认值
-        Assertions.assertThat(poolSize).isEqualTo(ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
+        // Assert：未配置，由各事件使用默认值
+        Assertions.assertThat(poolSize).isZero();
     }
 
     @Test
-    public void testParseRefreshThreadPoolSize_blankValue_returnDefault() {
+    public void testParseRefreshThreadPoolSize_blankValue_leaveUnset() {
         // Arrange：空串和空白串
         Map<String, String> empty = singleton("");
         Map<String, String> blank = singleton("   ");
 
-        // Act & Assert：均返回默认值
-        Assertions.assertThat(ConsulAPIConnector.parseRefreshThreadPoolSize(empty))
-                .isEqualTo(ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
-        Assertions.assertThat(ConsulAPIConnector.parseRefreshThreadPoolSize(blank))
-                .isEqualTo(ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
+        // Act & Assert：均视为未配置
+        Assertions.assertThat(ConsulAPIConnector.parseRefreshThreadPoolSize(empty)).isZero();
+        Assertions.assertThat(ConsulAPIConnector.parseRefreshThreadPoolSize(blank)).isZero();
     }
 
     @Test
     public void testParseRefreshThreadPoolSize_validValue_returnValue() {
-        // Arrange：合法的正整数
-        Map<String, String> metadata = singleton("32");
+        // Arrange：合法的正整数，即使与非实例事件的默认值相同也保留
+        Map<String, String> metadata = singleton(" 16 ");
 
         // Act：解析线程池大小
         int poolSize = ConsulAPIConnector.parseRefreshThreadPoolSize(metadata);
 
         // Assert：返回配置值
-        Assertions.assertThat(poolSize).isEqualTo(32);
+        Assertions.assertThat(poolSize).isEqualTo(16);
     }
 
     @Test
-    public void testParseRefreshThreadPoolSize_notInteger_returnDefault() {
+    public void testParseRefreshThreadPoolSize_notInteger_leaveUnset() {
         // Arrange：非整数
         Map<String, String> metadata = singleton("abc");
 
-        // Act & Assert：不抛异常并返回默认值
+        // Act & Assert：不抛异常并视为未配置
         Assertions.assertThatCode(() -> ConsulAPIConnector.parseRefreshThreadPoolSize(metadata))
                 .doesNotThrowAnyException();
-        Assertions.assertThat(ConsulAPIConnector.parseRefreshThreadPoolSize(metadata))
-                .isEqualTo(ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
+        Assertions.assertThat(ConsulAPIConnector.parseRefreshThreadPoolSize(metadata)).isZero();
     }
 
     @Test
-    public void testParseRefreshThreadPoolSize_notPositive_returnDefault() {
+    public void testParseRefreshThreadPoolSize_notPositive_leaveUnset() {
         // Arrange：0 和负数
         Map<String, String> zero = singleton("0");
         Map<String, String> negative = singleton("-1");
 
-        // Act & Assert：均回退到默认值
-        Assertions.assertThat(ConsulAPIConnector.parseRefreshThreadPoolSize(zero))
-                .isEqualTo(ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
-        Assertions.assertThat(ConsulAPIConnector.parseRefreshThreadPoolSize(negative))
-                .isEqualTo(ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
+        // Act & Assert：均视为未配置
+        Assertions.assertThat(ConsulAPIConnector.parseRefreshThreadPoolSize(zero)).isZero();
+        Assertions.assertThat(ConsulAPIConnector.parseRefreshThreadPoolSize(negative)).isZero();
     }
 
     private static Map<String, String> singleton(String value) {

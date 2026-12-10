@@ -272,14 +272,14 @@ public class ConsulAPIConnector extends DestroyableServerConnector {
     }
 
     /**
-     * Parse refresh thread pool size from connector metadata. Missing, blank, non-integer
-     * or non-positive values fall back to {@link ConsulContext#DEFAULT_REFRESH_THREAD_POOL_SIZE}.
+     * Parse the non-instance refresh pool size from connector metadata. Missing, blank,
+     * non-integer or non-positive values leave the limit unset.
      *
      * @param metadata connector metadata
-     * @return refresh thread pool size
+     * @return configured maximum thread count, or zero if unset
      */
     static int parseRefreshThreadPoolSize(Map<String, String> metadata) {
-        int poolSize = ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE;
+        int poolSize = 0;
         if (metadata != null && metadata.containsKey(REFRESH_THREAD_POOL_SIZE_KEY)
                 && StringUtils.isNotBlank(metadata.get(REFRESH_THREAD_POOL_SIZE_KEY))) {
             String poolSizeStr = metadata.get(REFRESH_THREAD_POOL_SIZE_KEY);
@@ -288,12 +288,10 @@ public class ConsulAPIConnector extends DestroyableServerConnector {
                 if (parsed > 0) {
                     poolSize = parsed;
                 } else {
-                    LOG.warn("refresh thread pool size {} is not positive, use default {}.", poolSizeStr,
-                            ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
+                    LOG.warn("refresh thread pool size {} is not positive; using the default.", poolSizeStr);
                 }
             } catch (NumberFormatException e) {
-                LOG.warn("refresh thread pool size {} is not integer, use default {}.", poolSizeStr,
-                        ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
+                LOG.warn("refresh thread pool size {} is not integer; using the default.", poolSizeStr);
             }
         }
         return poolSize;

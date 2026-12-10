@@ -18,14 +18,22 @@
 package com.tencent.polaris.plugins.connector.consul.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tencent.polaris.api.config.plugin.DefaultPlugins;
+import com.tencent.polaris.api.exception.ErrorCode;
+import com.tencent.polaris.api.plugin.server.ServerEvent;
+import com.tencent.polaris.api.pojo.ServiceEventKey;
+import com.tencent.polaris.api.pojo.ServiceKey;
 import com.tencent.polaris.plugins.connector.common.ServiceUpdateTask;
+import com.tencent.polaris.plugins.connector.common.constant.ServiceUpdateTaskConstant.Type;
 import com.tencent.polaris.plugins.connector.consul.ConsulContext;
 import org.assertj.core.api.Assertions;
 import org.junit.After;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -55,21 +63,21 @@ public class ConsulServiceTest {
         // Arrange & Act：使用默认上下文创建服务
         consulService = new TestConsulService(new ConsulContext(), null);
 
-        // Assert：线程池大小为 8
-        assertPoolSize(ConsulContext.DEFAULT_REFRESH_THREAD_POOL_SIZE);
+        // Assert：默认上限为 8
+        assertPoolSize(8);
     }
 
     @Test
     public void testRefreshExecutor_customSize_poolSizeIsCustom() {
-        // Arrange：配置 16 个线程
+        // Arrange：显式配置覆盖默认上限
         ConsulContext consulContext = new ConsulContext();
-        consulContext.setRefreshThreadPoolSize(16);
+        consulContext.setRefreshThreadPoolSize(32);
 
         // Act：创建服务
         consulService = new TestConsulService(consulContext, null);
 
-        // Assert：线程池大小为 16
-        assertPoolSize(16);
+        // Assert：线程池上限为 32
+        assertPoolSize(32);
     }
 
     @Test
@@ -110,23 +118,34 @@ public class ConsulServiceTest {
         Assertions.assertThat(executor().getQueue()).isEmpty();
     }
 
+    /**
+     * 默认路由池的 8 个工作线程都在执行时，额外的首拉应交回原有周期调度，而不是排队。
+     */
     @Test
-    public void testAsyncSendRequest_defaultPoolSize_extraTasksQueued() throws InterruptedException {
-        // Arrange：默认 8 个线程，准备 10 个阻塞任务
+    public void testAsyncSendRequest_defaultPoolSize_extraTaskReturnsToPeriodicScheduling() throws InterruptedException {
         CountDownLatch startedLatch = new CountDownLatch(8);
         consulService = new TestConsulService(new ConsulContext(), startedLatch);
+        submitTasks(8);
+        Assertions.assertThat(startedLatch.await(5, TimeUnit.SECONDS)).isTrue();
+        ServiceUpdateTask extraTask = Mockito.mock(ServiceUpdateTask.class);
+        ServiceEventKey key = new ServiceEventKey(new ServiceKey("test", "target"), ServiceEventKey.EventType.ROUTING);
+        Mockito.when(extraTask.getServiceEventKey()).thenReturn(key);
+        Mockito.when(extraTask.getTaskType()).thenReturn(Type.FIRST);
 
-        // Act：提交 10 个任务
-        submitTasks(10);
+        consulService.asyncSendRequest(extraTask);
 
-        // Assert：只有 8 个任务开始执行，剩余 2 个在队列中排队
-        Assertions.assertThat(startedLatch.await(2, TimeUnit.SECONDS)).isTrue();
         Assertions.assertThat(executor().getActiveCount()).isEqualTo(8);
-        Assertions.assertThat(executor().getQueue()).hasSize(2);
+        Assertions.assertThat(executor().getQueue()).isEmpty();
+        ArgumentCaptor<ServerEvent> event = ArgumentCaptor.forClass(ServerEvent.class);
+        Mockito.verify(extraTask).notifyServerEvent(event.capture());
+        Assertions.assertThat(event.getValue().getConnectorType()).isEqualTo(DefaultPlugins.SERVER_CONNECTOR_CONSUL);
+        Assertions.assertThat(event.getValue().getError().getCode()).isEqualTo(ErrorCode.INTERNAL_ERROR);
+        Mockito.verify(extraTask).addUpdateTaskSet();
+        Mockito.verify(extraTask, Mockito.never()).retry();
     }
 
     private void submitTasks(int count) {
-        for (int i = 0; i < count; i++) {
+        for (int index = 0; index < count; index++) {
             consulService.asyncSendRequest(Mockito.mock(ServiceUpdateTask.class));
         }
     }
@@ -136,8 +155,10 @@ public class ConsulServiceTest {
     }
 
     private void assertPoolSize(int expected) {
-        Assertions.assertThat(executor().getCorePoolSize()).isEqualTo(expected);
+        Assertions.assertThat(executor().getCorePoolSize()).isZero();
         Assertions.assertThat(executor().getMaximumPoolSize()).isEqualTo(expected);
+        Assertions.assertThat(executor().getQueue()).isInstanceOf(SynchronousQueue.class);
+        Assertions.assertThat(executor().getKeepAliveTime(TimeUnit.SECONDS)).isEqualTo(60);
     }
 
     /**

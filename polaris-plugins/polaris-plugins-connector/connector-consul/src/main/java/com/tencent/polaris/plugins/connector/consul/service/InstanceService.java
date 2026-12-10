@@ -17,6 +17,12 @@
 
 package com.tencent.polaris.plugins.connector.consul.service;
 
+import static com.ecwid.consul.json.GsonFactory.getGson;
+import static com.tencent.polaris.api.config.plugin.DefaultPlugins.SERVER_CONNECTOR_CONSUL;
+import static com.tencent.polaris.plugins.connector.consul.ConsulContext.DEFAULT_INSTANCE_REFRESH_THREAD_POOL_SIZE;
+import static com.tencent.polaris.plugins.connector.consul.ConsulServerUtils.findHost;
+import static com.tencent.polaris.plugins.connector.consul.ConsulServerUtils.getMetadata;
+
 import com.ecwid.consul.SingleUrlParameters;
 import com.ecwid.consul.UrlParameters;
 import com.ecwid.consul.transport.HttpResponse;
@@ -48,17 +54,11 @@ import com.tencent.polaris.plugins.connector.consul.ConsulContext;
 import com.tencent.polaris.specification.api.v1.model.ModelProto;
 import com.tencent.polaris.specification.api.v1.service.manage.ResponseProto;
 import com.tencent.polaris.specification.api.v1.service.manage.ServiceProto;
-import org.slf4j.Logger;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-
-import static com.ecwid.consul.json.GsonFactory.getGson;
-import static com.tencent.polaris.api.config.plugin.DefaultPlugins.SERVER_CONNECTOR_CONSUL;
-import static com.tencent.polaris.plugins.connector.consul.ConsulServerUtils.findHost;
-import static com.tencent.polaris.plugins.connector.consul.ConsulServerUtils.getMetadata;
+import org.slf4j.Logger;
 
 /**
  * @author Haotian Zhang
@@ -74,8 +74,9 @@ public class InstanceService extends ConsulService {
     private final Map<String, Long> serviceConsulIndexMap = new ConcurrentHashMap<>();
 
     public InstanceService(ConsulClient consulClient, ConsulRawClient consulRawClient, ConsulContext consulContext,
-                           String threadName, ObjectMapper mapper) {
-        super(consulClient, consulRawClient, consulContext, threadName, mapper);
+            String threadName, ObjectMapper mapper) {
+        super(consulClient, consulRawClient, consulContext, threadName, mapper,
+                DEFAULT_INSTANCE_REFRESH_THREAD_POOL_SIZE);
     }
 
     @Override
@@ -88,12 +89,18 @@ public class InstanceService extends ConsulService {
         UrlParameters tokenParam = StringUtils.isNotBlank(token) ? new SingleUrlParameters("token", token) : null;
         UrlParameters tagParams = StringUtils.isNotBlank(tag) ? new SingleUrlParameters("tag", tag) : null;
         UrlParameters passingParams = onlyPassing ? new SingleUrlParameters("passing") : null;
-        String nsType = CalleeMetadataContainerGroup.getStaticApplicationMetadataContainer().getRawMetadataStringValue(ConsulConstant.NAMESPACE_TYPE_KEY);
+        String nsType = CalleeMetadataContainerGroup.getStaticApplicationMetadataContainer()
+                .getRawMetadataStringValue(ConsulConstant.NAMESPACE_TYPE_KEY);
         if (StringUtils.isBlank(nsType)) {
             nsType = consulContext.getNamespaceType();
         }
-        UrlParameters nsTypeParam = StringUtils.isNotBlank(nsType) ? new SingleUrlParameters(ConsulConstant.NAMESPACE_TYPE_KEY, nsType) : null;;
-        UrlParameters namespaceParameter = StringUtils.isNotBlank(namespace) ? new SingleUrlParameters("nid", namespace) : null;;
+        UrlParameters nsTypeParam =
+                StringUtils.isNotBlank(nsType) ? new SingleUrlParameters(ConsulConstant.NAMESPACE_TYPE_KEY, nsType)
+                        : null;
+        ;
+        UrlParameters namespaceParameter =
+                StringUtils.isNotBlank(namespace) ? new SingleUrlParameters("nid", namespace) : null;
+        ;
         Long currentIndex = getServersConsulIndex(serviceId);
         // in tsf consul, changes in instance status may not alter the index, requiring updates each time.
         int code = ServerCodes.EXECUTE_SUCCESS;
@@ -140,7 +147,8 @@ public class InstanceService extends ConsulService {
                             instanceBuilder.setId(StringValue.of(healthService.getService().getId()));
                         } else {
                             String id =
-                                    serviceId + "-" + findHost(healthService).replace(".", "-") + "-" + healthService.getService().getPort();
+                                    serviceId + "-" + findHost(healthService).replace(".", "-") + "-"
+                                            + healthService.getService().getPort();
                             instanceBuilder.setId(StringValue.of(id));
                             LOG.info("Instance with name {} host {} port {} doesn't have id.", serviceId
                                     , findHost(healthService), healthService.getService().getPort());
@@ -180,7 +188,8 @@ public class InstanceService extends ConsulService {
                         // set protocol
                         instanceBuilder.setProtocol(StringValue.of("http"));
                         if (metadata.containsKey("secure")) {
-                            String protocol = StringUtils.equalsIgnoreCase("true", metadata.get("secure")) ? "https" : "http";
+                            String protocol =
+                                    StringUtils.equalsIgnoreCase("true", metadata.get("secure")) ? "https" : "http";
                             instanceBuilder.setProtocol(StringValue.of(protocol));
                         }
                         instanceList.add(instanceBuilder.build());
@@ -193,7 +202,8 @@ public class InstanceService extends ConsulService {
                 newDiscoverResponseBuilder.setCode(UInt32Value.of(code));
                 newDiscoverResponseBuilder.setType(ResponseProto.DiscoverResponse.DiscoverResponseType.INSTANCE);
 
-                ServerEvent serverEvent = new ServerEvent(serviceUpdateTask.getServiceEventKey(), newDiscoverResponseBuilder.build(), null, SERVER_CONNECTOR_CONSUL);
+                ServerEvent serverEvent = new ServerEvent(serviceUpdateTask.getServiceEventKey(),
+                        newDiscoverResponseBuilder.build(), null, SERVER_CONNECTOR_CONSUL);
                 boolean svcDeleted = serviceUpdateTask.notifyServerEvent(serverEvent);
                 // 即使无服务，也要更新 index
                 if (rawResponse.getConsulIndex() != null) {
@@ -204,7 +214,8 @@ public class InstanceService extends ConsulService {
                 }
             }
         } catch (Throwable throwable) {
-            LOG.error("Get service instances of {} sync failed. Will sleep for {} ms.", serviceId, consulContext.getConsulErrorSleep(), throwable);
+            LOG.error("Get service instances of {} sync failed. Will sleep for {} ms.", serviceId,
+                    consulContext.getConsulErrorSleep(), throwable);
             try {
                 Thread.sleep(consulContext.getConsulErrorSleep());
             } catch (Exception e1) {
@@ -213,7 +224,8 @@ public class InstanceService extends ConsulService {
             PolarisException error = ServerErrorResponseException.build(ErrorCode.NETWORK_ERROR.getCode(),
                     String.format("Get service instances of %s sync failed.",
                             serviceUpdateTask.getServiceEventKey().getServiceKey()));
-            ServerEvent serverEvent = new ServerEvent(serviceUpdateTask.getServiceEventKey(), null, error, SERVER_CONNECTOR_CONSUL);
+            ServerEvent serverEvent = new ServerEvent(serviceUpdateTask.getServiceEventKey(), null, error,
+                    SERVER_CONNECTOR_CONSUL);
             serviceUpdateTask.notifyServerEvent(serverEvent);
             serviceUpdateTask.retry();
         }
