@@ -20,6 +20,7 @@ package com.tencent.polaris.plugins.connector.grpc;
 import com.google.protobuf.StringValue;
 import com.google.protobuf.TextFormat;
 import com.tencent.polaris.annonation.JustForTest;
+import com.tencent.polaris.api.config.global.ClusterType;
 import com.tencent.polaris.api.exception.ErrorCode;
 import com.tencent.polaris.api.exception.PolarisException;
 import com.tencent.polaris.api.exception.ServerCodes;
@@ -228,8 +229,24 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
             //返回了500错误
             return new ValidResult(serviceEventKey, errorCode, "invalid event type " + response.getType());
         }
+        if (isBuiltinCluster() && response.hasCode()) {
+            int respCode = response.getCode().getValue();
+            if (respCode != ServerCodes.EXECUTE_SUCCESS
+                    && respCode != ServerCodes.DATA_NO_CHANGE
+                    && respCode != ServerCodes.NO_NEED_UPDATE) {
+                ErrorCode resultCode = errorCode != ErrorCode.Success ? errorCode : ErrorCode.SERVER_USER_ERROR;
+                return new ValidResult(serviceEventKey, resultCode,
+                        String.format("builtin server(%s) returned code %d: %s",
+                                connection.getConnID(), respCode, response.getInfo().getValue()));
+            }
+        }
 
         return new ValidResult(serviceEventKey, ErrorCode.Success, "");
+    }
+
+    private boolean isBuiltinCluster() {
+        return connection != null && connection.getConnID() != null
+                && connection.getConnID().getClusterType() == ClusterType.BUILTIN_CLUSTER;
     }
 
     /**
