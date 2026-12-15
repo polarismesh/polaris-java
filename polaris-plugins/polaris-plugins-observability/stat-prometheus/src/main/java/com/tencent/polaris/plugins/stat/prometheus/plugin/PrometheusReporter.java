@@ -28,8 +28,13 @@ import com.tencent.polaris.api.plugin.PluginType;
 import com.tencent.polaris.api.plugin.common.InitContext;
 import com.tencent.polaris.api.plugin.common.PluginTypes;
 import com.tencent.polaris.api.plugin.compose.Extensions;
-import com.tencent.polaris.api.plugin.stat.*;
+import com.tencent.polaris.api.plugin.stat.CircuitBreakGauge;
+import com.tencent.polaris.api.plugin.stat.RateLimitGauge;
+import com.tencent.polaris.api.plugin.stat.ReporterMetaInfo;
+import com.tencent.polaris.api.plugin.stat.StatInfo;
+import com.tencent.polaris.api.plugin.stat.StatReporter;
 import com.tencent.polaris.api.pojo.InstanceGauge;
+import com.tencent.polaris.api.pojo.InstanceType;
 import com.tencent.polaris.api.pojo.ServiceKey;
 import com.tencent.polaris.api.utils.CollectionUtils;
 import com.tencent.polaris.api.utils.IPAddressUtils;
@@ -38,8 +43,14 @@ import com.tencent.polaris.client.pojo.Node;
 import com.tencent.polaris.client.remote.ServiceAddressRepository;
 import com.tencent.polaris.client.util.NamedThreadFactory;
 import com.tencent.polaris.logging.LoggerFactory;
-import com.tencent.polaris.plugins.stat.common.model.*;
+import com.tencent.polaris.plugins.stat.common.model.MetricValueAggregationStrategy;
+import com.tencent.polaris.plugins.stat.common.model.MetricValueAggregationStrategyCollections;
+import com.tencent.polaris.plugins.stat.common.model.StatInfoCollector;
+import com.tencent.polaris.plugins.stat.common.model.StatInfoCollectorContainer;
+import com.tencent.polaris.plugins.stat.common.model.StatInfoRevisionCollector;
+import com.tencent.polaris.plugins.stat.common.model.StatMetric;
 import com.tencent.polaris.plugins.stat.common.model.SystemMetricModel.SystemMetricLabelOrder;
+import com.tencent.polaris.plugins.stat.common.model.SystemMetricModel.SystemMetricName;
 import com.tencent.polaris.plugins.stat.prometheus.exporter.PushGateway;
 import com.tencent.polaris.plugins.stat.prometheus.handler.CommonHandler;
 import com.tencent.polaris.plugins.stat.prometheus.handler.HttpMetricHandler;
@@ -49,7 +60,14 @@ import io.prometheus.client.Gauge;
 import org.slf4j.Logger;
 
 import java.io.IOException;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -69,6 +87,12 @@ public class PrometheusReporter implements StatReporter, PluginConfigProvider, H
     public static final Integer DEFAULT_MIN_PULL_PORT = 28080;
 
     private static final String DEFAULT_PATH = "/metrics";
+
+    private static final String CALLEE_TOOL = "callee_tool";
+
+    private final TypedCallPush mcpPush = new TypedCallPush("mcp", true);
+
+    private final TypedCallPush agentPush = new TypedCallPush("agent", false);
 
     private PrometheusHandlerConfig config;
 
@@ -179,9 +203,14 @@ public class PrometheusReporter implements StatReporter, PluginConfigProvider, H
     }
 
     public void handleRouterGauge(InstanceGauge instanceGauge) {
-        if (null != container && null != container.getInsCollector()) {
-            container.getInsCollector().collectStatInfo(instanceGauge,
-                    CommonHandler.convertInsGaugeToLabels(instanceGauge, sdkIP, pathRegexPatternList),
+        Map<String, String> labels = CommonHandler.convertInsGaugeToLabels(instanceGauge, sdkIP, pathRegexPatternList);
+        boolean push = config != null && Objects.equals(config.getType(), "push");
+        if (push && instanceGauge.getInstanceType() == InstanceType.MCP) {
+            mcpPush.collect(instanceGauge, labels);
+        } else if (push && instanceGauge.getInstanceType() == InstanceType.A2A) {
+            agentPush.collect(instanceGauge, labels);
+        } else if (null != container && null != container.getInsCollector()) {
+            container.getInsCollector().collectStatInfo(instanceGauge, labels,
                     MetricValueAggregationStrategyCollections.SERVICE_CALL_STRATEGY);
         }
     }
@@ -203,14 +232,19 @@ public class PrometheusReporter implements StatReporter, PluginConfigProvider, H
     }
 
     private void initSampleMapping(MetricValueAggregationStrategy<?>[] strategies, String[] order) {
+        initSampleMapping(promRegistry, sampleMapping, strategies, order);
+    }
+
+    private static void initSampleMapping(CollectorRegistry registry, Map<String, Gauge> samples,
+            MetricValueAggregationStrategy<?>[] strategies, String[] order) {
         for (MetricValueAggregationStrategy<?> strategy : strategies) {
             Gauge strategyGauge = new Gauge.Builder()
                     .name(strategy.getStrategyName())
                     .help(strategy.getStrategyDescription())
                     .labelNames(order)
                     .create()
-                    .register(promRegistry);
-            sampleMapping.put(strategy.getStrategyName(), strategyGauge);
+                    .register(registry);
+            samples.put(strategy.getStrategyName(), strategyGauge);
         }
     }
 
@@ -311,8 +345,20 @@ public class PrometheusReporter implements StatReporter, PluginConfigProvider, H
         }
     }
 
-    private void doPush() {
-        String address = serviceAddressRepository.getServiceAddress();
+    @JustForTest
+    void doPush() {
+        try {
+            String address = serviceAddressRepository.getServiceAddress();
+            PushGateway pushGateway = pushGatewayMap.computeIfAbsent(address, PushGateway::new);
+            pushLegacyMetrics(address, pushGateway);
+            mcpPush.send(pushGateway, instanceID, config.isOpenGzip());
+            agentPush.send(pushGateway, instanceID, config.isOpenGzip());
+        } catch (RuntimeException exception) {
+            LOGGER.error("could not push metrics to push-gateway", exception);
+        }
+    }
+
+    private void pushLegacyMetrics(String address, PushGateway pushGateway) {
         try {
             CommonHandler.putDataFromContainerInOrder(sampleMapping, container.getInsCollector(),
                     container.getInsCollector().getCurrentRevision(),
@@ -323,29 +369,13 @@ public class PrometheusReporter implements StatReporter, PluginConfigProvider, H
             CommonHandler.putDataFromContainerInOrder(sampleMapping, container.getRateLimitCollector(),
                     container.getRateLimitCollector().getCurrentRevision(),
                     SystemMetricLabelOrder.RATELIMIT_GAUGE_LABEL_ORDER);
-            try {
-                PushGateway pushGateway;
-                if (pushGatewayMap.containsKey(address)) {
-                    pushGateway = pushGatewayMap.get(address);
-                } else {
-                    pushGateway = pushGatewayMap.computeIfAbsent(address, k -> new PushGateway(address));
-                    LOGGER.info("init push-gateway {} ", address);
-                }
-                if (config.isOpenGzip()) {
-                    pushGateway.pushAddByGzip(promRegistry, CommonHandler.PUSH_DEFAULT_JOB_NAME,
-                            Collections.singletonMap(CommonHandler.PUSH_GROUP_KEY, instanceID));
-                } else {
-                    pushGateway.pushAdd(promRegistry, CommonHandler.PUSH_DEFAULT_JOB_NAME,
-                            Collections.singletonMap(CommonHandler.PUSH_GROUP_KEY, instanceID));
-                }
-
-                LOGGER.info("push result to push-gateway {} success, open gzip {}", address, config.isOpenGzip());
-            } catch (IOException exception) {
-                LOGGER.error("push result to push-gateway {} open gzip {} encountered exception, exception:{}",
-                        address, config.isOpenGzip(), exception.getMessage());
-                pushGatewayMap.remove(address);
-                return;
+            Map<String, String> groupingKey = Collections.singletonMap(CommonHandler.PUSH_GROUP_KEY, instanceID);
+            if (config.isOpenGzip()) {
+                pushGateway.pushAddByGzip(promRegistry, CommonHandler.PUSH_DEFAULT_JOB_NAME, groupingKey);
+            } else {
+                pushGateway.pushAdd(promRegistry, CommonHandler.PUSH_DEFAULT_JOB_NAME, groupingKey);
             }
+            LOGGER.info("push result to push-gateway {} success, open gzip {}", address, config.isOpenGzip());
 
             for (StatInfoCollector<?, ? extends StatMetric> s : container.getCollectors()) {
                 if (s instanceof StatInfoRevisionCollector<?>) {
@@ -353,9 +383,69 @@ public class PrometheusReporter implements StatReporter, PluginConfigProvider, H
                     LOGGER.debug("RevisionCollector inc current revision to {}", currentRevision);
                 }
             }
-        } catch (Exception e) {
+        } catch (IOException | RuntimeException exception) {
             LOGGER.error("push result to push-gateway {} open gzip {} encountered exception, exception:{}",
-                    address, config.isOpenGzip(), e.getMessage());
+                    address, config.isOpenGzip(), exception.getMessage());
+            pushGatewayMap.remove(address, pushGateway);
+        }
+    }
+
+    private static final class TypedCallPush {
+
+        private final String groupingValue;
+        private final boolean includeTool;
+        private final String[] labelOrder;
+        private final CollectorRegistry registry = new CollectorRegistry(true);
+        private final Map<String, Gauge> samples = new HashMap<>();
+        private final StatInfoRevisionCollector<InstanceGauge> collector = new StatInfoRevisionCollector<>();
+        private boolean pending;
+
+        private TypedCallPush(String groupingValue, boolean includeTool) {
+            this.groupingValue = groupingValue;
+            this.includeTool = includeTool;
+            List<String> labels = new ArrayList<>(Arrays.asList(SystemMetricLabelOrder.INSTANCE_GAUGE_LABEL_ORDER));
+            labels.remove(SystemMetricName.CALLEE_INSTANCE_TYPE);
+            if (includeTool) {
+                labels.add(CALLEE_TOOL);
+            }
+            labelOrder = labels.toArray(new String[0]);
+            initSampleMapping(registry, samples, MetricValueAggregationStrategyCollections.SERVICE_CALL_STRATEGY,
+                    labelOrder);
+        }
+
+        private synchronized void collect(InstanceGauge gauge, Map<String, String> labels) {
+            labels.remove(SystemMetricName.CALLEE_INSTANCE_TYPE);
+            if (includeTool) {
+                CommonHandler.addLabel(CALLEE_TOOL, gauge.getTool(), labels);
+            }
+            collector.collectStatInfo(gauge, labels, MetricValueAggregationStrategyCollections.SERVICE_CALL_STRATEGY);
+        }
+
+        private synchronized boolean prepareSnapshot() {
+            if (!pending && !collector.getCollectedValues().isEmpty()) {
+                CommonHandler.putDataFromContainerInOrder(samples, collector, collector.getCurrentRevision(), labelOrder);
+                collector.incRevision();
+                pending = true;
+            }
+            return pending;
+        }
+
+        private void send(PushGateway gateway, String instanceId, boolean gzip) {
+            try {
+                if (prepareSnapshot()) {
+                    Map<String, String> groupingKey = new LinkedHashMap<>();
+                    groupingKey.put(SystemMetricName.CALLEE_INSTANCE_TYPE, groupingValue);
+                    groupingKey.put(CommonHandler.PUSH_GROUP_KEY, instanceId);
+                    if (gzip) {
+                        gateway.pushByGzip(registry, CommonHandler.PUSH_DEFAULT_JOB_NAME, groupingKey);
+                    } else {
+                        gateway.push(registry, CommonHandler.PUSH_DEFAULT_JOB_NAME, groupingKey);
+                    }
+                    pending = false;
+                }
+            } catch (IOException | RuntimeException exception) {
+                LOGGER.error("could not push {} call metrics to push-gateway", groupingValue, exception);
+            }
         }
     }
 

@@ -25,7 +25,12 @@ import io.prometheus.client.exporter.common.TextFormat;
 import org.slf4j.Logger;
 
 import javax.xml.bind.DatatypeConverter;
-import java.io.*;
+import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStreamWriter;
+import java.io.UnsupportedEncodingException;
 import java.net.HttpURLConnection;
 import java.net.URLEncoder;
 import java.util.Map;
@@ -57,6 +62,15 @@ public class PushGateway extends io.prometheus.client.exporter.PushGateway {
     @Override
     public void pushAdd(CollectorRegistry registry, String job, Map<String, String> groupingKey) throws IOException {
         doRequest(registry, job, groupingKey, "POST");
+    }
+
+    @Override
+    public void push(CollectorRegistry registry, String job, Map<String, String> groupingKey) throws IOException {
+        doRequest(registry, job, groupingKey, "PUT");
+    }
+
+    public void pushByGzip(CollectorRegistry registry, String job, Map<String, String> groupingKey) throws IOException {
+        doRequestByGzip(registry, job, groupingKey, "PUT");
     }
 
     void doRequest(CollectorRegistry registry, String job, Map<String, String> groupingKey, String method) throws IOException {
