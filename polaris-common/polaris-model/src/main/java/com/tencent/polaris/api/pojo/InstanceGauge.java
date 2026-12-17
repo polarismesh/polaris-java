@@ -99,6 +99,15 @@ public interface InstanceGauge extends Service {
     String getMethod();
 
     /**
+     * Returns the optional MCP tool name, separate from the request path.
+     *
+     * @return MCP tool name, or null if not supplied
+     */
+    default String getTool() {
+        return null;
+    }
+
+    /**
      * 获取主调服务信息
      *
      * @return Service

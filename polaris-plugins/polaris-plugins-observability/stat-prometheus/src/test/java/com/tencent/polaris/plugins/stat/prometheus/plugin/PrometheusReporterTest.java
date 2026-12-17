@@ -17,18 +17,19 @@
 
 package com.tencent.polaris.plugins.stat.prometheus.plugin;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
-
 import com.tencent.polaris.api.plugin.compose.Extensions;
 import com.tencent.polaris.api.plugin.impl.PluginManager;
 import com.tencent.polaris.api.plugin.loadbalance.LoadBalancer;
 import com.tencent.polaris.api.plugin.stat.CircuitBreakGauge;
 import com.tencent.polaris.api.plugin.stat.DefaultCircuitBreakResult;
 import com.tencent.polaris.api.plugin.stat.StatInfo;
-import com.tencent.polaris.api.pojo.*;
+import com.tencent.polaris.api.pojo.CircuitBreakerStatus;
+import com.tencent.polaris.api.pojo.InstanceGauge;
+import com.tencent.polaris.api.pojo.InstanceType;
+import com.tencent.polaris.api.pojo.RetStatus;
+import com.tencent.polaris.api.pojo.ServiceInfo;
+import com.tencent.polaris.api.pojo.ServiceKey;
 import com.tencent.polaris.api.rpc.ServiceCallResult;
-import com.tencent.polaris.client.flow.BaseFlow;
 import com.tencent.polaris.client.remote.ServiceAddressRepository;
 import com.tencent.polaris.logging.LoggerFactory;
 import com.tencent.polaris.plugins.loadbalancer.roundrobin.WeightedRoundRobinBalance;
@@ -42,9 +43,14 @@ import com.tencent.polaris.plugins.stat.prometheus.handler.PrometheusHandlerConf
 import io.prometheus.client.Collector;
 import io.prometheus.client.Collector.MetricFamilySamples;
 import io.prometheus.client.CollectorRegistry;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+import okio.GzipSource;
+import okio.Okio;
+import org.assertj.core.api.Assertions;
 import org.junit.Assert;
 import org.junit.Before;
-import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
@@ -52,14 +58,26 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.slf4j.Logger;
 
-import java.util.*;
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 @RunWith(MockitoJUnitRunner.Silent.class)
 public class PrometheusReporterTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(PrometheusReporterTest.class);
+
+    private static final String PUSH_PATH = "/metrics/job/polaris-client";
+
+    private static final String INSTANCE_GROUP = "/instance/metrics-client";
 
     // Avoid pushing to local push gateway.
     private static final String PUSH_DEFAULT_ADDRESS = "127.0.0.1:19091";
@@ -90,8 +108,125 @@ public class PrometheusReporterTest {
         handler.setExecutorService(Executors.newScheduledThreadPool(4));
         handler.initHandle();
         LoadBalancer weightedRandomBalance = new WeightedRoundRobinBalance();
-        when(extensions.getPlugins()).thenReturn(pluginManager);
-        when(extensions.getPlugins().getPlugin(any(), any())).thenReturn(weightedRandomBalance);
+        Mockito.when(extensions.getPlugins()).thenReturn(pluginManager);
+        Mockito.when(extensions.getPlugins().getPlugin(Mockito.any(), Mockito.any())).thenReturn(weightedRandomBalance);
+    }
+
+    /** 验证微服务、MCP 和 A2A 混合上报时各自的请求方法、URL 分组与指标标签。 */
+    @Test
+    public void testPushSeparatesMixedCallTypes() throws Exception {
+        try (MockWebServer gateway = new MockWebServer()) {
+            PrometheusReporter reporter = newPushReporter(gateway, false);
+            enqueueResponses(gateway, 202, 202, 202);
+            collectCall(reporter, InstanceType.MICROSERVICE, "/api", null);
+            collectCall(reporter, InstanceType.MCP, "/mcp", "lookup");
+            collectCall(reporter, InstanceType.MCP, "/mcp", "summarize");
+            collectCall(reporter, InstanceType.MCP, "/mcp", "lookup");
+            collectCall(reporter, InstanceType.A2A, "call", null);
+
+            reporter.doPush();
+
+            String legacy = takePush(gateway, "POST", "", false);
+            Assertions.assertThat(legacy).contains("callee_method=\"/api\"", "callee_instance_type=\"microservice\"")
+                    .doesNotContain("callee_method=\"/mcp\"", "callee_method=\"call\"", "callee_tool=");
+            String mcp = takePush(gateway, "PUT", "/callee_instance_type/mcp", false);
+            Assertions.assertThat(mcp).contains("callee_method=\"/mcp\"", "callee_namespace=\"callNamespace\"",
+                    "callee_service=\"callService\"", "callee_instance=\"callHost:8080\"")
+                    .doesNotContain("callee_instance_type=", "callee_method=\"call\"");
+            assertToolCount(mcp, "lookup", 2);
+            assertToolCount(mcp, "summarize", 1);
+            String agent = takePush(gateway, "PUT", "/callee_instance_type/agent", false);
+            Assertions.assertThat(agent).contains("callee_method=\"call\"")
+                    .doesNotContain("callee_instance_type=", "callee_tool=", "callee_method=\"/mcp\"");
+        }
+    }
+
+    /** 验证 gzip 推送失败后仅重试该分组的快照，新调用留在下一批。 */
+    @Test
+    public void testGzipRetriesOnlyFailedGroupSnapshot() throws Exception {
+        try (MockWebServer gateway = new MockWebServer()) {
+            PrometheusReporter reporter = newPushReporter(gateway, true);
+            enqueueResponses(gateway, 202, 503, 202, 202, 202, 202, 202, 202, 202);
+            collectCall(reporter, InstanceType.MCP, "/mcp", "lookup");
+            collectCall(reporter, InstanceType.A2A, "call", null);
+
+            reporter.doPush();
+            takePush(gateway, "POST", "", true);
+            String firstMcp = takePush(gateway, "PUT", "/callee_instance_type/mcp", true);
+            assertToolCount(firstMcp, "lookup", 1);
+            Assertions.assertThat(takePush(gateway, "PUT", "/callee_instance_type/agent", true))
+                    .containsPattern("(?m)^upstream_rq_total\\{.*} 1\\.0$");
+
+            collectCall(reporter, InstanceType.MCP, "/mcp", "lookup");
+            collectCall(reporter, InstanceType.MCP, "/mcp", "lookup");
+            reporter.doPush();
+            takePush(gateway, "POST", "", true);
+            Assertions.assertThat(takePush(gateway, "PUT", "/callee_instance_type/mcp", true)).isEqualTo(firstMcp);
+            Assertions.assertThat(takePush(gateway, "PUT", "/callee_instance_type/agent", true))
+                    .containsPattern("(?m)^upstream_rq_total\\{.*} 0\\.0$");
+
+            reporter.doPush();
+            takePush(gateway, "POST", "", true);
+            assertToolCount(takePush(gateway, "PUT", "/callee_instance_type/mcp", true), "lookup", 2);
+            takePush(gateway, "PUT", "/callee_instance_type/agent", true);
+        }
+    }
+
+    private PrometheusReporter newPushReporter(MockWebServer gateway, boolean gzip) throws Exception {
+        handler.destroy();
+        gateway.start();
+        PrometheusReporter reporter = new PrometheusReporter();
+        PrometheusHandlerConfig config = new PrometheusHandlerConfig();
+        config.setType("push");
+        config.setOpenGzip(gzip);
+        reporter.setConfig(config);
+        reporter.setEnable(true);
+        ServiceAddressRepository repository = Mockito.mock(ServiceAddressRepository.class);
+        Mockito.when(repository.getServiceAddress()).thenReturn("127.0.0.1:" + gateway.getPort());
+        reporter.setServiceAddressRepository(repository);
+        Field instanceIdField = PrometheusReporter.class.getDeclaredField("instanceID");
+        instanceIdField.setAccessible(true);
+        instanceIdField.set(reporter, "metrics-client");
+        return reporter;
+    }
+
+    private void collectCall(PrometheusReporter reporter, InstanceType type, String method, String tool) {
+        ServiceCallResult call = mockFixedLabelServiceCallResult(200, 8);
+        call.setInstanceType(type);
+        call.setMethod(method);
+        call.setTool(tool);
+        StatInfo statInfo = new StatInfo();
+        statInfo.setRouterGauge(call);
+        reporter.reportStat(statInfo);
+    }
+
+    private static void enqueueResponses(MockWebServer gateway, int... statuses) {
+        for (int status : statuses) {
+            gateway.enqueue(new MockResponse().setResponseCode(status));
+        }
+    }
+
+    private static String takePush(MockWebServer gateway, String method, String group, boolean gzip)
+            throws IOException, InterruptedException {
+        RecordedRequest request = gateway.takeRequest(1, TimeUnit.SECONDS);
+        Assertions.assertThat(request).isNotNull();
+        Assertions.assertThat(request.getMethod()).isEqualTo(method);
+        Assertions.assertThat(request.getPath()).isEqualTo(PUSH_PATH + group + INSTANCE_GROUP);
+        Assertions.assertThat(request.getHeader("Content-Encoding")).isEqualTo(gzip ? "gzip" : null);
+        String body;
+        if (gzip) {
+            try (okio.BufferedSource source = Okio.buffer(new GzipSource(request.getBody()))) {
+                body = source.readUtf8();
+            }
+        } else {
+            body = request.getBody().readUtf8();
+        }
+        return body;
+    }
+
+    private static void assertToolCount(String body, String tool, int count) {
+        Assertions.assertThat(body).containsPattern("(?m)^upstream_rq_total\\{.*callee_tool=\"" + tool
+                + "\".*} " + count + "\\.0$");
     }
 
     @Test
