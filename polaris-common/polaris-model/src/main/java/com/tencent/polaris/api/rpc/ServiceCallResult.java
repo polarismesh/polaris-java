@@ -93,6 +93,8 @@ public class ServiceCallResult implements InstanceGauge {
      */
     private String method;
 
+    private String tool;
+
     /**
      * 主调服务
      */
@@ -238,6 +240,15 @@ public class ServiceCallResult implements InstanceGauge {
 
     public void setMethod(String method) {
         this.method = method;
+    }
+
+    @Override
+    public String getTool() {
+        return tool;
+    }
+
+    public void setTool(String tool) {
+        this.tool = tool;
     }
 
     @Override
