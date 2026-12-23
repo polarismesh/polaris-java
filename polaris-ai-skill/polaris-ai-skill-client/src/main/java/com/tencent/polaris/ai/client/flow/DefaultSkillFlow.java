@@ -86,6 +86,10 @@ public class DefaultSkillFlow implements SkillFlow {
                 .getPlugin(PluginTypes.SKILL_CONNECTOR.getBaseType(), connectorConfig.getConnectorType());
         this.fallbackToLocalCache = Boolean.TRUE.equals(connectorConfig.getFallbackToLocalCache());
         this.persistentHandler = createPersistentHandler(connectorConfig);
+        LOG.info("skill flow initialized, connectorType={}, fallbackToLocalCache={}, persistEnable={}, "
+                        + "persistDir={}, persistHandlerReady={}", connectorConfig.getConnectorType(),
+                this.fallbackToLocalCache, connectorConfig.getPersistEnable(), connectorConfig.getPersistDir(),
+                this.persistentHandler != null);
         registerDestroyHook(sdkContext);
     }
 
@@ -97,19 +101,53 @@ public class DefaultSkillFlow implements SkillFlow {
         SkillGetResponse result;
         try {
             result = skillConnector.getSkill(request);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("get skill from remote finished, namespace={}, name={}, requestVersion={}, "
+                                + "resolvedVersion={}, code={}, contentLength={}", request.getNamespace(),
+                        request.getName(), request.getVersion(), resolveGetVersion(request, result),
+                        result.getCode(), result.getContent() == null ? 0 : result.getContent().length());
+            }
             persistGetSuccess(request, result);
         } catch (PolarisException exception) {
+            LOG.warn("get skill remote failed, namespace={}, name={}, requestVersion={}, code={}, fallbackEnabled={}, "
+                            + "persistReady={}, error={}", request.getNamespace(), request.getName(),
+                    request.getVersion(), exception.getCode(), fallbackToLocalCache, persistentHandler != null,
+                    exception.getMessage());
             result = fallbackGetSkill(request, exception);
             if (result == null) {
+                LOG.warn("get skill fallback not found, namespace={}, name={}, requestVersion={}, code={}",
+                        request.getNamespace(), request.getName(), request.getVersion(), exception.getCode());
                 throw exception;
             }
+            LOG.info("get skill fallback success, namespace={}, name={}, requestVersion={}, cacheVersion={}, code={}, "
+                            + "contentLength={}", request.getNamespace(), request.getName(), request.getVersion(),
+                    getResponseVersion(result), result.getCode(),
+                    result.getContent() == null ? 0 : result.getContent().length());
         }
         return result;
     }
 
     @Override
     public SkillListResponse listSkills(SkillListRequest request) throws PolarisException {
-        return skillConnector.listSkills(request);
+        long startTime = System.currentTimeMillis();
+        try {
+            SkillListResponse result = skillConnector.listSkills(request);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("list skills finished, namespace={}, name={}, tag={}, owner={}, scope={}, keyword={}, "
+                                + "code={}, total={}, returned={}, cost={}ms", request.getNamespace(),
+                        request.getName(), request.getTag(), request.getOwner(), request.getScope(),
+                        request.getKeyword(), result.getCode(), result.getTotal(),
+                        result.getResources() == null ? 0 : result.getResources().size(),
+                        System.currentTimeMillis() - startTime);
+            }
+            return result;
+        } catch (PolarisException exception) {
+            LOG.warn("list skills failed, namespace={}, name={}, tag={}, owner={}, scope={}, keyword={}, cost={}ms",
+                    request.getNamespace(), request.getName(), request.getTag(), request.getOwner(),
+                    request.getScope(), request.getKeyword(), System.currentTimeMillis() - startTime,
+                    exception.getMessage());
+            throw exception;
+        }
     }
 
     /**
@@ -120,12 +158,35 @@ public class DefaultSkillFlow implements SkillFlow {
         SkillDownloadResponse result;
         try {
             result = skillConnector.downloadSkill(request);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("download skill from remote finished, namespace={}, name={}, requestVersion={}, "
+                                + "resolvedVersion={}, format={}, code={}, filename={}, totalSize={}, "
+                                + "contentLength={}, zipBytes={}", request.getNamespace(), request.getName(),
+                        request.getVersion(), resolveDownloadVersion(request, result),
+                        normalizeFormat(request.getFormat()), result.getCode(), result.getFilename(),
+                        result.getTotalSize(), result.getContent() == null ? 0 : result.getContent().length(),
+                        result.getZipContent() == null ? 0 : result.getZipContent().length);
+            }
             persistDownloadSuccess(request, result);
         } catch (PolarisException exception) {
+            LOG.warn("download skill remote failed, namespace={}, name={}, requestVersion={}, format={}, code={}, "
+                            + "fallbackEnabled={}, persistReady={}, error={}", request.getNamespace(),
+                    request.getName(), request.getVersion(), normalizeFormat(request.getFormat()),
+                    exception.getCode(), fallbackToLocalCache, persistentHandler != null,
+                    exception.getMessage());
             result = fallbackDownload(request, exception);
             if (result == null) {
+                LOG.warn("download skill fallback not found, namespace={}, name={}, requestVersion={}, format={}, "
+                                + "code={}", request.getNamespace(), request.getName(), request.getVersion(),
+                        normalizeFormat(request.getFormat()), exception.getCode());
                 throw exception;
             }
+            LOG.info("download skill fallback success, namespace={}, name={}, requestVersion={}, cacheVersion={}, "
+                            + "format={}, code={}, filename={}, contentLength={}, zipBytes={}",
+                    request.getNamespace(), request.getName(), request.getVersion(), result.getVersion(),
+                    normalizeFormat(request.getFormat()), result.getCode(), result.getFilename(),
+                    result.getContent() == null ? 0 : result.getContent().length(),
+                    result.getZipContent() == null ? 0 : result.getZipContent().length);
         }
         return result;
     }
@@ -139,6 +200,21 @@ public class DefaultSkillFlow implements SkillFlow {
             if (StringUtils.isNotBlank(version)) {
                 persistentHandler.asyncSaveGetSkill(request.getNamespace(), request.getName(), version, response);
                 saveActiveIfNeeded(request.getNamespace(), request.getName(), request.getVersion(), version);
+            } else {
+                if (LOG.isDebugEnabled()) {
+                    LOG.debug("skip persisting get skill because version is blank, namespace={}, name={}, code={}",
+                            request.getNamespace(), request.getName(), response.getCode());
+                }
+            }
+        } else if (persistentHandler == null) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip persisting get skill because persist handler is unavailable, namespace={}, name={}, "
+                                + "code={}", request.getNamespace(), request.getName(), response.getCode());
+            }
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip persisting get skill because response is unsuccessful, namespace={}, name={}, "
+                                + "code={}", request.getNamespace(), request.getName(), response.getCode());
             }
         }
     }
@@ -154,6 +230,24 @@ public class DefaultSkillFlow implements SkillFlow {
                 persistentHandler.asyncSaveDownload(request.getNamespace(), request.getName(), version, format,
                         response);
                 saveActiveIfNeeded(request.getNamespace(), request.getName(), request.getVersion(), version);
+            } else {
+                if (LOG.isDebugEnabled()) {
+                    LOG.debug("skip persisting download skill because version is blank, namespace={}, name={}, "
+                                    + "format={}, code={}", request.getNamespace(), request.getName(),
+                            normalizeFormat(request.getFormat()), response.getCode());
+                }
+            }
+        } else if (persistentHandler == null) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip persisting download skill because persist handler is unavailable, namespace={}, "
+                                + "name={}, format={}, code={}", request.getNamespace(), request.getName(),
+                        normalizeFormat(request.getFormat()), response.getCode());
+            }
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip persisting download skill because response is unsuccessful, namespace={}, name={}, "
+                                + "format={}, code={}", request.getNamespace(), request.getName(),
+                        normalizeFormat(request.getFormat()), response.getCode());
             }
         }
     }
@@ -166,7 +260,25 @@ public class DefaultSkillFlow implements SkillFlow {
         if (allowFallback(exception)) {
             String version = resolveFallbackVersion(request.getNamespace(), request.getName(), request.getVersion());
             if (StringUtils.isNotBlank(version)) {
+                LOG.info("try to load get skill from local cache, namespace={}, name={}, requestVersion={}, "
+                                + "fallbackVersion={}", request.getNamespace(), request.getName(),
+                        request.getVersion(), version);
                 result = persistentHandler.loadGetSkill(request.getNamespace(), request.getName(), version);
+                if (result == null) {
+                    LOG.warn("local get skill cache miss, namespace={}, name={}, requestVersion={}, "
+                                    + "fallbackVersion={}", request.getNamespace(), request.getName(),
+                            request.getVersion(), version);
+                }
+            } else {
+                LOG.warn("skip get skill local fallback because fallback version is blank, namespace={}, name={}, "
+                        + "requestVersion={}", request.getNamespace(), request.getName(), request.getVersion());
+            }
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip get skill local fallback, namespace={}, name={}, requestVersion={}, "
+                                + "fallbackEnabled={}, persistReady={}, errorCode={}", request.getNamespace(),
+                        request.getName(), request.getVersion(), fallbackToLocalCache,
+                        persistentHandler != null, exception.getCode());
             }
         }
         return result;
@@ -180,8 +292,27 @@ public class DefaultSkillFlow implements SkillFlow {
         if (allowFallback(exception)) {
             String version = resolveFallbackVersion(request.getNamespace(), request.getName(), request.getVersion());
             if (StringUtils.isNotBlank(version)) {
+                LOG.info("try to load download skill from local cache, namespace={}, name={}, requestVersion={}, "
+                                + "fallbackVersion={}, format={}", request.getNamespace(), request.getName(),
+                        request.getVersion(), version, normalizeFormat(request.getFormat()));
                 result = persistentHandler.loadDownload(request.getNamespace(), request.getName(), version,
                         normalizeFormat(request.getFormat()));
+                if (result == null) {
+                    LOG.warn("local download skill cache miss, namespace={}, name={}, requestVersion={}, "
+                                    + "fallbackVersion={}, format={}", request.getNamespace(), request.getName(),
+                            request.getVersion(), version, normalizeFormat(request.getFormat()));
+                }
+            } else {
+                LOG.warn("skip download skill local fallback because fallback version is blank, namespace={}, name={}, "
+                                + "requestVersion={}, format={}", request.getNamespace(), request.getName(),
+                        request.getVersion(), normalizeFormat(request.getFormat()));
+            }
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip download skill local fallback, namespace={}, name={}, requestVersion={}, format={}, "
+                                + "fallbackEnabled={}, persistReady={}, errorCode={}", request.getNamespace(),
+                        request.getName(), request.getVersion(), normalizeFormat(request.getFormat()),
+                        fallbackToLocalCache, persistentHandler != null, exception.getCode());
             }
         }
         return result;
@@ -199,6 +330,10 @@ public class DefaultSkillFlow implements SkillFlow {
      */
     private void saveActiveIfNeeded(String namespace, String name, String requestVersion, String resolvedVersion) {
         if (StringUtils.isBlank(requestVersion) && StringUtils.isNotBlank(resolvedVersion)) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("save active skill version, namespace={}, name={}, version={}", namespace, name,
+                        resolvedVersion);
+            }
             persistentHandler.asyncSaveActiveVersion(namespace, name, resolvedVersion);
         }
     }
@@ -251,6 +386,10 @@ public class DefaultSkillFlow implements SkillFlow {
         return code == ServerCodes.EXECUTE_SUCCESS || code == 0;
     }
 
+    private String getResponseVersion(SkillGetResponse response) {
+        return response.getResourceVersion() == null ? null : response.getResourceVersion().getVersion();
+    }
+
     /**
      * Build the persist helper; init failure is non-fatal and disables persist/fallback.
      */
@@ -262,7 +401,8 @@ public class DefaultSkillFlow implements SkillFlow {
                     connectorConfig.getPersistMaxWriteRetry(), connectorConfig.getPersistMaxReadRetry(),
                     connectorConfig.getPersistRetryInterval());
         } catch (IOException e) {
-            LOG.warn("skill persist handler init fail: {}", e.getMessage());
+            LOG.warn("skill persist handler init fail, persistDir={}, persistEnable={}",
+                    connectorConfig.getPersistDir(), connectorConfig.getPersistEnable(), e);
         }
         return handler;
     }

@@ -17,6 +17,8 @@
 
 package com.tencent.polaris.ai.client.internal;
 
+import ch.qos.logback.classic.Level;
+import com.tencent.polaris.ai.client.LogCapture;
 import com.tencent.polaris.api.plugin.skill.SkillDownloadResponse;
 import com.tencent.polaris.api.plugin.skill.SkillGetResponse;
 import com.tencent.polaris.api.plugin.skill.SkillResourceVersion;
@@ -427,6 +429,82 @@ public class SkillPersistentHandlerTest {
 
         // Assert
         assertThat(loaded).isNull();
+    }
+
+    /**
+     * 测试目的：持久化成功日志只包含排障元数据和长度
+     * 测试场景：同步保存 get skill 与 zip download
+     * 验证内容：日志包含坐标、版本、格式和长度，且不包含正文与 zip 内容
+     */
+    @Test
+    public void testPersistSuccessLogsMetadataWithoutPayload() throws IOException {
+        // Arrange
+        File persistDir = temporaryFolder.newFolder();
+        SkillGetResponse getResponse = new SkillGetResponse();
+        getResponse.setContent("private-markdown-content");
+        getResponse.setResourceVersion(new SkillResourceVersion());
+        getResponse.getResourceVersion().setVersion("1.0.0");
+        SkillDownloadResponse downloadResponse = new SkillDownloadResponse();
+        downloadResponse.setVersion("1.0.0");
+        downloadResponse.setFilename("analysis.zip");
+        downloadResponse.setZipContent("private-zip-content".getBytes(StandardCharsets.UTF_8));
+
+        // Act
+        try (LogCapture capture = LogCapture.attach(SkillPersistentHandler.class, Level.DEBUG)) {
+            SkillPersistentHandler handler = new SkillPersistentHandler(
+                    persistDir.getAbsolutePath(), true, 0, 0, 0L);
+            handler.saveGetSkill("default", "sql-analysis", "1.0.0", getResponse);
+            handler.saveDownload("default", "sql-analysis", "1.0.0", "zip", downloadResponse);
+
+            // Assert
+            String logs = capture.text();
+            assertThat(logs).contains("skill persist handler initialized");
+            assertThat(logs).contains("start to persist get skill");
+            assertThat(logs).contains("namespace=default");
+            assertThat(logs).contains("name=sql-analysis");
+            assertThat(logs).contains("version=1.0.0");
+            assertThat(logs).contains("contentLength=24");
+            assertThat(logs).contains("format=zip");
+            assertThat(logs).contains("zipBytes=19");
+            assertThat(logs).doesNotContain("private-markdown-content");
+            assertThat(logs).doesNotContain("private-zip-content");
+        }
+    }
+
+    /**
+     * 测试目的：异步提交与缓存未命中日志便于定位是否进入持久化分支
+     * 测试场景：提交异步 get 缓存任务后读取缺失文件
+     * 验证内容：日志包含提交任务、缓存文件缺失与未命中信息，且不包含正文
+     */
+    @Test
+    public void testAsyncSubmitAndCacheMissLogContext() throws IOException {
+        // Arrange
+        File persistDir = temporaryFolder.newFolder();
+        SkillPersistentHandler handler = new SkillPersistentHandler(
+                persistDir.getAbsolutePath(), true, 0, 0, 0L);
+        SkillGetResponse response = new SkillGetResponse();
+        response.setContent("private-async-content");
+        response.setResourceVersion(new SkillResourceVersion());
+        response.getResourceVersion().setVersion("1.2.0");
+
+        // Act
+        try (LogCapture capture = LogCapture.attach(SkillPersistentHandler.class, Level.DEBUG)) {
+            handler.asyncSaveGetSkill("default", "sql-analysis", "1.2.0", response);
+            handler.doDestroy();
+            SkillGetResponse loaded = handler.loadGetSkill("default", "missing", "9.9.9");
+
+            // Assert
+            String logs = capture.text();
+            assertThat(logs).contains("submit async get skill persist task");
+            assertThat(logs).contains("namespace=default");
+            assertThat(logs).contains("name=sql-analysis");
+            assertThat(logs).contains("version=1.2.0");
+            assertThat(logs).contains("skill cache file does not exist");
+            assertThat(logs).contains("load get skill from local cache finished");
+            assertThat(logs).contains("hit=false");
+            assertThat(logs).doesNotContain("private-async-content");
+            assertThat(loaded).isNull();
+        }
     }
 
     private SkillPersistentHandler newHandler(boolean persistEnable) throws IOException {

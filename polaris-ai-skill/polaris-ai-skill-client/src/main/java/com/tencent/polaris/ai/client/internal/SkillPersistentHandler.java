@@ -99,6 +99,9 @@ public class SkillPersistentHandler {
         this.retryInterval = retryInterval;
         this.persistDirPath = Utils.translatePath(persistDir);
         FileUtils.dirPathCheck(this.persistDirPath);
+        LOG.info("skill persist handler initialized, persistDir={}, persistEnable={}, maxWriteRetry={}, "
+                        + "maxReadRetry={}, retryInterval={}ms", persistDirPath, persistEnable, maxWriteRetry,
+                maxReadRetry, retryInterval);
     }
 
     /**
@@ -111,7 +114,16 @@ public class SkillPersistentHandler {
      */
     public void asyncSaveGetSkill(String namespace, String name, String version, SkillGetResponse response) {
         if (persistEnable) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("submit async get skill persist task, namespace={}, name={}, version={}, contentLength={}",
+                        namespace, name, version, response.getContent() == null ? 0 : response.getContent().length());
+            }
             persistExecutor.execute(new SaveGetTask(namespace, name, version, response));
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip async get skill persist because persist is disabled, namespace={}, name={}, "
+                        + "version={}", namespace, name, version);
+            }
         }
     }
 
@@ -127,7 +139,18 @@ public class SkillPersistentHandler {
     public void asyncSaveDownload(String namespace, String name, String version, String format,
             SkillDownloadResponse response) {
         if (persistEnable) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("submit async download skill persist task, namespace={}, name={}, version={}, format={}, "
+                                + "contentLength={}, zipBytes={}", namespace, name, version, format,
+                        response.getContent() == null ? 0 : response.getContent().length(),
+                        response.getZipContent() == null ? 0 : response.getZipContent().length);
+            }
             persistExecutor.execute(new SaveDownloadTask(namespace, name, version, format, response));
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip async download skill persist because persist is disabled, namespace={}, name={}, "
+                        + "version={}, format={}", namespace, name, version, format);
+            }
         }
     }
 
@@ -140,7 +163,16 @@ public class SkillPersistentHandler {
      */
     public void asyncSaveActiveVersion(String namespace, String name, String version) {
         if (persistEnable) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("submit async active skill version persist task, namespace={}, name={}, version={}",
+                        namespace, name, version);
+            }
             persistExecutor.execute(new SaveActiveTask(namespace, name, version));
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip async active skill version persist because persist is disabled, namespace={}, "
+                        + "name={}, version={}", namespace, name, version);
+            }
         }
     }
 
@@ -156,6 +188,15 @@ public class SkillPersistentHandler {
         SkillGetResponse result = null;
         if (persistEnable) {
             result = readYaml(buildGetPath(namespace, name, version), SkillGetResponse.class);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("load get skill from local cache finished, namespace={}, name={}, version={}, hit={}",
+                        namespace, name, version, result != null);
+            }
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip loading get skill because persist is disabled, namespace={}, name={}, version={}",
+                        namespace, name, version);
+            }
         }
         return result;
     }
@@ -174,6 +215,17 @@ public class SkillPersistentHandler {
         if (persistEnable) {
             result = readYaml(buildDownloadYamlPath(namespace, name, version, format), SkillDownloadResponse.class);
             fillZipContent(result, namespace, name, version, format);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("load download skill from local cache finished, namespace={}, name={}, version={}, "
+                                + "format={}, hit={}, zipBytes={}", namespace, name, version, format,
+                        result != null, result == null || result.getZipContent() == null ? 0
+                                : result.getZipContent().length);
+            }
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip loading download skill because persist is disabled, namespace={}, name={}, "
+                        + "version={}, format={}", namespace, name, version, format);
+            }
         }
         return result;
     }
@@ -189,6 +241,15 @@ public class SkillPersistentHandler {
         String result = null;
         if (persistEnable) {
             result = readText(buildActivePath(namespace, name));
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("load active skill version from local cache finished, namespace={}, name={}, version={}",
+                        namespace, name, result);
+            }
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skip loading active skill version because persist is disabled, namespace={}, name={}",
+                        namespace, name);
+            }
         }
         return result;
     }
@@ -197,6 +258,9 @@ public class SkillPersistentHandler {
      * Stop persist executor.
      */
     public void doDestroy() {
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("destroy skill persist handler, persistDir={}", persistDirPath);
+        }
         ThreadPoolUtils.waitAndStopThreadPools(new ExecutorService[]{persistExecutor});
     }
 
@@ -210,6 +274,10 @@ public class SkillPersistentHandler {
      */
     public void saveGetSkill(String namespace, String name, String version, SkillGetResponse response) {
         if (persistEnable) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("start to persist get skill, namespace={}, name={}, version={}, contentLength={}",
+                        namespace, name, version, response.getContent() == null ? 0 : response.getContent().length());
+            }
             writeYaml(buildGetPath(namespace, name, version), response);
         }
     }
@@ -226,6 +294,12 @@ public class SkillPersistentHandler {
     public void saveDownload(String namespace, String name, String version, String format,
             SkillDownloadResponse response) {
         if (persistEnable) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("start to persist download skill, namespace={}, name={}, version={}, format={}, "
+                                + "contentLength={}, zipBytes={}", namespace, name, version, format,
+                        response.getContent() == null ? 0 : response.getContent().length(),
+                        response.getZipContent() == null ? 0 : response.getZipContent().length);
+            }
             SkillDownloadResponse meta = copyDownloadMeta(response);
             writeYaml(buildDownloadYamlPath(namespace, name, version, format), meta);
             writeZipIfPresent(namespace, name, version, format, response);
@@ -241,6 +315,10 @@ public class SkillPersistentHandler {
      */
     public void saveActiveVersion(String namespace, String name, String version) {
         if (persistEnable) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("start to persist active skill version, namespace={}, name={}, version={}",
+                        namespace, name, version);
+            }
             writeText(buildActivePath(namespace, name), version);
         }
     }
@@ -333,17 +411,27 @@ public class SkillPersistentHandler {
         }
         if (!success) {
             LOG.error("fail to persist skill file {} after retry {}", path, retryTimes);
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("persist skill file success, path={}, attempts={}", path, retryTimes);
+            }
         }
     }
 
     private boolean doWriteYaml(Path path, Object value) {
         boolean success = false;
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("start to write skill yaml, path={}", path);
+        }
         try {
             ensureParent(path);
             Path tmpPath = path.resolveSibling(path.getFileName().toString() + ".tmp");
             YAML_MAPPER.writeValue(tmpPath.toFile(), value);
             Files.move(tmpPath, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             success = true;
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("write skill yaml success, path={}", path);
+            }
         } catch (IOException e) {
             LOG.error("fail to write skill yaml {}", path, e);
         }
@@ -354,6 +442,9 @@ public class SkillPersistentHandler {
         try {
             ensureParent(path);
             Files.write(path, data);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("persist skill zip success, path={}, bytes={}", path, data.length);
+            }
         } catch (IOException e) {
             LOG.error("fail to write skill zip {}", path, e);
         }
@@ -363,6 +454,9 @@ public class SkillPersistentHandler {
         try {
             ensureParent(path);
             Files.write(path, text.getBytes(StandardCharsets.UTF_8));
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("persist skill active pointer success, path={}, version={}", path, text);
+            }
         } catch (IOException e) {
             LOG.error("fail to write skill active pointer {}", path, e);
         }
@@ -390,7 +484,11 @@ public class SkillPersistentHandler {
             try {
                 result = YAML_MAPPER.readValue(path.toFile(), type);
             } catch (IOException e) {
-                LOG.warn("fail to read skill yaml {}", path, e);
+                LOG.warn("fail to read skill yaml {}, will retry if attempts remain", path, e);
+            }
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skill cache file does not exist, path={}", path);
             }
         }
         return result;
@@ -403,6 +501,10 @@ public class SkillPersistentHandler {
                 result = Files.readAllBytes(path);
             } catch (IOException e) {
                 LOG.warn("fail to read skill zip {}", path, e);
+            }
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skill zip cache file does not exist, path={}", path);
             }
         }
         return result;
@@ -418,6 +520,10 @@ public class SkillPersistentHandler {
                 }
             } catch (IOException e) {
                 LOG.warn("fail to read skill active pointer {}", path, e);
+            }
+        } else {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("skill active pointer file does not exist, path={}", path);
             }
         }
         return result;

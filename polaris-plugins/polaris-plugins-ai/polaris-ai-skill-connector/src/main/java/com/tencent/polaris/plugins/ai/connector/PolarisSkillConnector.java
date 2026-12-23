@@ -36,11 +36,13 @@ import com.tencent.polaris.api.plugin.skill.SkillGetResponse;
 import com.tencent.polaris.api.plugin.skill.SkillListRequest;
 import com.tencent.polaris.api.plugin.skill.SkillListResponse;
 import com.tencent.polaris.factory.config.skill.SkillConnectorConfigImpl;
+import com.tencent.polaris.logging.LoggerFactory;
 import com.tencent.polaris.plugins.connector.grpc.Connection;
 import com.tencent.polaris.plugins.connector.grpc.ConnectionManager;
 import com.tencent.polaris.plugins.connector.grpc.GrpcUtil;
 import com.tencent.polaris.specification.api.v1.skill.manage.PolarisSkillGrpc;
 import com.tencent.polaris.specification.api.v1.skill.manage.PolarisSkillGRPCService;
+import org.slf4j.Logger;
 
 import java.util.HashMap;
 import java.util.Iterator;
@@ -52,6 +54,8 @@ import java.util.concurrent.TimeUnit;
  * gRPC SkillConnector against PolarisSkill.
  */
 public class PolarisSkillConnector implements SkillConnector {
+
+    private static final Logger LOG = LoggerFactory.getLogger(PolarisSkillConnector.class);
 
     private static final String OP_GET_SKILL = "GetSkill";
 
@@ -102,14 +106,31 @@ public class PolarisSkillConnector implements SkillConnector {
     @Override
     public SkillGetResponse getSkill(SkillGetRequest request) {
         Connection connection = null;
+        long startTime = System.currentTimeMillis();
         SkillGetResponse result;
         try {
             connection = connectionManager.getConnection(OP_GET_SKILL, SKILL_CLUSTER);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("start to get skill, namespace={}, name={}, version={}, connection={}",
+                        request.getNamespace(), request.getName(), request.getVersion(),
+                        getConnectionInfo(connection));
+            }
             PolarisSkillGrpc.PolarisSkillBlockingStub stub = newStub(connection);
             stub = withDeadline(stub, connectorConfig.getMessageTimeout());
             PolarisSkillGRPCService.GetSkillResponse proto = stub.getSkill(SkillProtoConverter.toGetRequest(request));
             result = handleGetResponse(proto);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("finish get skill, namespace={}, name={}, requestVersion={}, responseVersion={}, code={}, "
+                                + "cost={}ms, contentLength={}", request.getNamespace(), request.getName(),
+                        request.getVersion(), getResponseVersion(result), result.getCode(),
+                        System.currentTimeMillis() - startTime, getContentLength(result.getContent()));
+            }
         } catch (Throwable throwable) {
+            LOG.warn("fail to get skill, namespace={}, name={}, version={}, connection={}, serverCode={}, "
+                            + "errorCode={}, cost={}ms, error={}", request.getNamespace(),
+                    request.getName(), request.getVersion(), getConnectionInfo(connection),
+                    getServerCode(throwable), getErrorCode(throwable),
+                    System.currentTimeMillis() - startTime, throwable.getMessage(), throwable);
             reportFail(connection, throwable);
             throw wrapNetworkError("failed to get skill", request.getNamespace(), request.getName(), throwable);
         } finally {
@@ -121,14 +142,35 @@ public class PolarisSkillConnector implements SkillConnector {
     @Override
     public SkillListResponse listSkills(SkillListRequest request) {
         Connection connection = null;
+        long startTime = System.currentTimeMillis();
         SkillListResponse result;
         try {
             connection = connectionManager.getConnection(OP_LIST_SKILLS, SKILL_CLUSTER);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("start to list skills, namespace={}, name={}, tag={}, owner={}, scope={}, keyword={}, "
+                                + "orderBy={}, orderType={}, offset={}, limit={}, connection={}",
+                        request.getNamespace(), request.getName(), request.getTag(), request.getOwner(),
+                        request.getScope(), request.getKeyword(), request.getOrderBy(), request.getOrderType(),
+                        request.getOffset(), request.getLimit(), getConnectionInfo(connection));
+            }
             PolarisSkillGrpc.PolarisSkillBlockingStub stub = newStub(connection);
             stub = withDeadline(stub, connectorConfig.getMessageTimeout());
-            PolarisSkillGRPCService.ListSkillsResponse proto = stub.getSkillList(SkillProtoConverter.toListRequest(request));
+            PolarisSkillGRPCService.ListSkillsResponse proto =
+                    stub.getSkillList(SkillProtoConverter.toListRequest(request));
             result = handleListResponse(proto);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("finish list skills, namespace={}, name={}, code={}, total={}, returned={}, cost={}ms",
+                        request.getNamespace(), request.getName(), result.getCode(), result.getTotal(),
+                        result.getResources() == null ? 0 : result.getResources().size(),
+                        System.currentTimeMillis() - startTime);
+            }
         } catch (Throwable throwable) {
+            LOG.warn("fail to list skills, namespace={}, name={}, tag={}, owner={}, scope={}, keyword={}, "
+                            + "connection={}, serverCode={}, errorCode={}, cost={}ms, error={}",
+                    request.getNamespace(), request.getName(), request.getTag(), request.getOwner(),
+                    request.getScope(), request.getKeyword(), getConnectionInfo(connection),
+                    getServerCode(throwable), getErrorCode(throwable), System.currentTimeMillis() - startTime,
+                    throwable.getMessage(), throwable);
             reportFail(connection, throwable);
             throw wrapNetworkError("failed to list skills", request.getNamespace(), request.getName(), throwable);
         } finally {
@@ -140,15 +182,36 @@ public class PolarisSkillConnector implements SkillConnector {
     @Override
     public SkillDownloadResponse downloadSkill(SkillDownloadRequest request) {
         Connection connection = null;
+        long startTime = System.currentTimeMillis();
+        long timeout = getDownloadTimeout(request);
         SkillDownloadResponse result;
         try {
             connection = connectionManager.getConnection(OP_DOWNLOAD_SKILL, SKILL_CLUSTER);
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("start to download skill, namespace={}, name={}, version={}, tag={}, format={}, "
+                                + "timeout={}ms, connection={}", request.getNamespace(), request.getName(),
+                        request.getVersion(), request.getTag(), request.getFormat(), timeout,
+                        getConnectionInfo(connection));
+            }
             PolarisSkillGrpc.PolarisSkillBlockingStub stub = newStub(connection);
-            stub = withDeadline(stub, getDownloadTimeout(request));
+            stub = withDeadline(stub, timeout);
             Iterator<PolarisSkillGRPCService.DownloadSkillResponse> iterator =
                     stub.downloadSkill(SkillProtoConverter.toDownloadRequest(request));
             result = handleDownloadResponse(SkillProtoConverter.assembleDownload(iterator));
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("finish download skill, namespace={}, name={}, requestVersion={}, responseVersion={}, "
+                                + "format={}, code={}, filename={}, totalSize={}, zipBytes={}, contentLength={}, "
+                                + "cost={}ms", request.getNamespace(), request.getName(), request.getVersion(),
+                        result.getVersion(), request.getFormat(), result.getCode(), result.getFilename(),
+                        result.getTotalSize(), result.getZipContent() == null ? 0 : result.getZipContent().length,
+                        getContentLength(result.getContent()), System.currentTimeMillis() - startTime);
+            }
         } catch (Throwable throwable) {
+            LOG.warn("fail to download skill, namespace={}, name={}, version={}, format={}, timeout={}ms, "
+                            + "connection={}, serverCode={}, errorCode={}, cost={}ms, error={}",
+                    request.getNamespace(), request.getName(), request.getVersion(), request.getFormat(), timeout,
+                    getConnectionInfo(connection), getServerCode(throwable), getErrorCode(throwable),
+                    System.currentTimeMillis() - startTime, throwable.getMessage(), throwable);
             reportFail(connection, throwable);
             throw wrapNetworkError("failed to download skill", request.getNamespace(), request.getName(), throwable);
         } finally {
@@ -238,5 +301,39 @@ public class PolarisSkillConnector implements SkillConnector {
         if (connection != null) {
             connection.release(opKey);
         }
+    }
+
+    private String getResponseVersion(SkillGetResponse response) {
+        return response.getResourceVersion() == null ? null : response.getResourceVersion().getVersion();
+    }
+
+    private int getContentLength(String content) {
+        return content == null ? 0 : content.length();
+    }
+
+    private String getConnectionInfo(Connection connection) {
+        String connectionInfo = null;
+        if (connection != null && connection.getConnID() != null) {
+            connectionInfo = connection.getConnID().getHost() + ":" + connection.getConnID().getPort();
+        }
+        return connectionInfo;
+    }
+
+    private int getServerCode(Throwable throwable) {
+        int serverCode = 0;
+        if (throwable instanceof ServerErrorResponseException) {
+            serverCode = ((ServerErrorResponseException) throwable).getServerCode();
+        }
+        return serverCode;
+    }
+
+    private String getErrorCode(Throwable throwable) {
+        String errorCode = null;
+        if (throwable instanceof PolarisException) {
+            errorCode = ((PolarisException) throwable).getCode().name();
+        } else {
+            errorCode = ErrorCode.NETWORK_ERROR.name();
+        }
+        return errorCode;
     }
 }

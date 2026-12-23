@@ -17,6 +17,8 @@
 
 package com.tencent.polaris.ai.client.flow;
 
+import ch.qos.logback.classic.Level;
+import com.tencent.polaris.ai.client.LogCapture;
 import com.tencent.polaris.ai.client.internal.SkillPersistentHandler;
 import com.tencent.polaris.api.exception.ErrorCode;
 import com.tencent.polaris.api.exception.PolarisException;
@@ -432,6 +434,76 @@ public class DefaultSkillFlowTest {
 
         // Assert
         assertThat(handler.loadDownload("default", "sql-analysis", "", "markdown")).isNull();
+    }
+
+    /**
+     * 测试目的：远端失败后本地缓存命中的降级日志完整
+     * 测试场景：盘上缓存 1.0.0，远端 getSkill 抛 NETWORK_ERROR
+     * 验证内容：日志包含远端失败、缓存加载与最终成功信息，且不包含 skill 正文
+     */
+    @Test
+    public void testGetSkillFallbackHitLogsContextWithoutContent() throws IOException {
+        // Arrange
+        SkillPersistentHandler handler = new SkillPersistentHandler(
+                temporaryFolder.newFolder().getAbsolutePath(), true, 1, 0, 10L);
+        DefaultSkillFlow flow = new DefaultSkillFlow(skillConnector, handler, true);
+        SkillGetResponse cached = successResponse("private-skill-content", "1.0.0");
+        handler.saveGetSkill("default", "sql-analysis", "1.0.0", cached);
+        SkillGetRequest request = new SkillGetRequest();
+        request.setNamespace("default");
+        request.setName("sql-analysis");
+        request.setVersion("1.0.0");
+        when(skillConnector.getSkill(request)).thenThrow(new PolarisException(ErrorCode.NETWORK_ERROR, "down"));
+
+        // Act
+        try (LogCapture capture = LogCapture.attach(DefaultSkillFlow.class, Level.INFO)) {
+            flow.getSkill(request);
+
+            // Assert
+            String logs = capture.text();
+            assertThat(logs).contains("get skill remote failed");
+            assertThat(logs).contains("namespace=default");
+            assertThat(logs).contains("name=sql-analysis");
+            assertThat(logs).contains("requestVersion=1.0.0");
+            assertThat(logs).contains("try to load get skill from local cache");
+            assertThat(logs).contains("get skill fallback success");
+            assertThat(logs).contains("cacheVersion=1.0.0");
+            assertThat(logs).doesNotContain("private-skill-content");
+        }
+    }
+
+    /**
+     * 测试目的：远端失败且本地缓存未命中的降级日志包含原因与坐标
+     * 测试场景：缓存缺失，远端 getSkill 抛 NETWORK_ERROR
+     * 验证内容：日志包含 cache miss 与最终未找到信息，且异常继续向上抛出
+     */
+    @Test
+    public void testGetSkillFallbackMissLogsReasonAndCoordinates() throws IOException {
+        // Arrange
+        SkillPersistentHandler handler = new SkillPersistentHandler(
+                temporaryFolder.newFolder().getAbsolutePath(), true, 1, 0, 10L);
+        DefaultSkillFlow flow = new DefaultSkillFlow(skillConnector, handler, true);
+        SkillGetRequest request = new SkillGetRequest();
+        request.setNamespace("default");
+        request.setName("sql-analysis");
+        request.setVersion("1.0.0");
+        when(skillConnector.getSkill(request)).thenThrow(new PolarisException(ErrorCode.NETWORK_ERROR, "down"));
+
+        // Act
+        try (LogCapture capture = LogCapture.attach(DefaultSkillFlow.class, Level.INFO)) {
+            assertThatThrownBy(() -> flow.getSkill(request))
+                    .isInstanceOf(PolarisException.class)
+                    .hasFieldOrPropertyWithValue("code", ErrorCode.NETWORK_ERROR);
+
+            // Assert
+            String logs = capture.text();
+            assertThat(logs).contains("get skill remote failed");
+            assertThat(logs).contains("local get skill cache miss");
+            assertThat(logs).contains("namespace=default");
+            assertThat(logs).contains("name=sql-analysis");
+            assertThat(logs).contains("requestVersion=1.0.0");
+            assertThat(logs).contains("get skill fallback not found");
+        }
     }
 
     private SkillGetResponse successResponse(String content, String version) {

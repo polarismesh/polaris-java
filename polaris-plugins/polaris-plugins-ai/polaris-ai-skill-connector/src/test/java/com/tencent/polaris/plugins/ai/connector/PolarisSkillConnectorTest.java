@@ -17,6 +17,7 @@
 
 package com.tencent.polaris.plugins.ai.connector;
 
+import ch.qos.logback.classic.Level;
 import com.tencent.polaris.api.config.Configuration;
 import com.tencent.polaris.api.config.global.ClusterType;
 import com.tencent.polaris.api.exception.ErrorCode;
@@ -34,6 +35,7 @@ import com.tencent.polaris.api.plugin.skill.SkillGetRequest;
 import com.tencent.polaris.api.plugin.skill.SkillGetResponse;
 import com.tencent.polaris.api.plugin.skill.SkillListRequest;
 import com.tencent.polaris.api.plugin.skill.SkillListResponse;
+import com.tencent.polaris.api.pojo.ServiceKey;
 import com.tencent.polaris.client.pojo.Node;
 import com.tencent.polaris.factory.config.ai.AiConfigImpl;
 import com.tencent.polaris.factory.config.global.ClusterConfigImpl;
@@ -43,6 +45,7 @@ import com.tencent.polaris.plugins.connector.grpc.Connection;
 import com.tencent.polaris.plugins.connector.grpc.ConnectionManager;
 import com.tencent.polaris.specification.api.v1.skill.manage.PolarisSkillGrpc;
 import com.tencent.polaris.specification.api.v1.skill.manage.PolarisSkillGRPCService;
+import com.tencent.polaris.specification.api.v1.skill.manage.SkillProto;
 import io.grpc.Deadline;
 import io.grpc.ManagedChannel;
 import org.junit.After;
@@ -53,6 +56,7 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -228,7 +232,284 @@ public class PolarisSkillConnectorTest {
         assertThat(success.getContent()).isEqualTo("# skill");
         assertThat(notFound.getCode()).isEqualTo(ServerCodes.NOT_FOUND_RESOURCE);
         assertThat(codeZero.getContent()).isEqualTo("zero");
+        assertThat(success.getCode()).isEqualTo(ServerCodes.EXECUTE_SUCCESS);
         verify(stub, times(3)).withDeadlineAfter(5000L, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * 测试目的：GetSkill 成功日志包含定位字段且不泄露正文。
+     * 测试场景：远端返回包含敏感正文的成功响应。
+     * 验证内容：日志记录坐标、版本、连接与结果码，不记录正文。
+     */
+    @Test
+    public void testGetSkillSuccessLogContainsMetadataWithoutContent() throws Exception {
+        // Arrange
+        PolarisSkillGrpc.PolarisSkillBlockingStub stub = prepareStub();
+        Connection.ConnID connID = new Connection.ConnID(new ServiceKey("default", "skill"),
+                ClusterType.BUILTIN_CLUSTER, "10.0.0.1", 8094, "grpc");
+        when(lastConnection.getConnID()).thenReturn(connID);
+        SkillGetRequest request = new SkillGetRequest();
+        request.setNamespace("default");
+        request.setName("weather");
+        request.setVersion("1.2.3");
+        String content = "sensitive-skill-content";
+        when(stub.getSkill(any())).thenReturn(PolarisSkillGRPCService.GetSkillResponse.newBuilder()
+                .setCode(ServerCodes.EXECUTE_SUCCESS)
+                .setContent(content)
+                .setVersion(SkillProto.SkillResourceVersion.newBuilder().setVersion("1.2.3").build())
+                .build());
+
+        // Act
+        try (SkillLogCapture capture = SkillLogCapture.attach(PolarisSkillConnector.class, Level.DEBUG)) {
+            connector.getSkill(request);
+
+            // Assert
+            String logs = capture.text();
+            assertThat(logs).contains("start to get skill");
+            assertThat(logs).contains("finish get skill");
+            assertThat(logs).contains("namespace=default");
+            assertThat(logs).contains("name=weather");
+            assertThat(logs).contains("requestVersion=1.2.3");
+            assertThat(logs).contains("responseVersion=1.2.3");
+            assertThat(logs).contains("connection=10.0.0.1:8094");
+            assertThat(logs).contains("code=" + ServerCodes.EXECUTE_SUCCESS);
+            assertThat(logs).contains("contentLength=" + content.length());
+            assertThat(logs).doesNotContain(content);
+        }
+    }
+
+    /**
+     * 测试目的：ListSkills 成功日志包含查询条件和返回数量。
+     * 测试场景：远端返回两条资源。
+     * 验证内容：日志记录过滤条件、总数、返回数与连接地址。
+     */
+    @Test
+    public void testListSkillsSuccessLogContainsQueryMetadata() throws Exception {
+        // Arrange
+        PolarisSkillGrpc.PolarisSkillBlockingStub stub = prepareStub();
+        Connection.ConnID connID = new Connection.ConnID(new ServiceKey("default", "skill"),
+                ClusterType.BUILTIN_CLUSTER, "10.0.0.2", 8094, "grpc");
+        when(lastConnection.getConnID()).thenReturn(connID);
+        SkillListRequest request = new SkillListRequest();
+        request.setNamespace("default");
+        request.setName("weather");
+        request.setTag("stable");
+        request.setOwner("alice");
+        request.setScope("public");
+        request.setKeyword("forecast");
+        request.setOrderBy("create_time");
+        request.setOrderType("desc");
+        request.setOffset(5);
+        request.setLimit(10);
+        when(stub.getSkillList(any())).thenReturn(PolarisSkillGRPCService.ListSkillsResponse.newBuilder()
+                .setCode(ServerCodes.EXECUTE_SUCCESS)
+                .setTotal(8)
+                .addResources(SkillProto.SkillResource.newBuilder().setName("weather-a").build())
+                .addResources(SkillProto.SkillResource.newBuilder().setName("weather-b").build())
+                .build());
+
+        // Act
+        try (SkillLogCapture capture = SkillLogCapture.attach(PolarisSkillConnector.class, Level.DEBUG)) {
+            connector.listSkills(request);
+
+            // Assert
+            String logs = capture.text();
+            assertThat(logs).contains("start to list skills");
+            assertThat(logs).contains("finish list skills");
+            assertThat(logs).contains("namespace=default");
+            assertThat(logs).contains("tag=stable");
+            assertThat(logs).contains("owner=alice");
+            assertThat(logs).contains("scope=public");
+            assertThat(logs).contains("keyword=forecast");
+            assertThat(logs).contains("orderBy=create_time");
+            assertThat(logs).contains("orderType=desc");
+            assertThat(logs).contains("offset=5");
+            assertThat(logs).contains("limit=10");
+            assertThat(logs).contains("total=8");
+            assertThat(logs).contains("returned=2");
+            assertThat(logs).contains("connection=10.0.0.2:8094");
+        }
+    }
+
+    /**
+     * 测试目的：DownloadSkill 成功日志包含格式和大小且不泄露 zip 内容。
+     * 测试场景：下载 zip 成功。
+     * 验证内容：日志含版本、格式、字节数与连接地址，不含 zip 正文。
+     */
+    @Test
+    public void testDownloadSkillSuccessLogContainsMetadataWithoutZipContent() throws Exception {
+        // Arrange
+        PolarisSkillGrpc.PolarisSkillBlockingStub stub = prepareStub();
+        Connection.ConnID connID = new Connection.ConnID(new ServiceKey("default", "skill"),
+                ClusterType.BUILTIN_CLUSTER, "10.0.0.3", 8094, "grpc");
+        when(lastConnection.getConnID()).thenReturn(connID);
+        SkillDownloadRequest request = new SkillDownloadRequest();
+        request.setNamespace("default");
+        request.setName("weather");
+        request.setVersion("2.0.0");
+        request.setFormat("zip");
+        byte[] zipContent = "sensitive-zip-content".getBytes(StandardCharsets.UTF_8);
+        PolarisSkillGRPCService.DownloadSkillResponse frame =
+                PolarisSkillGRPCService.DownloadSkillResponse.newBuilder()
+                        .setCode(ServerCodes.EXECUTE_SUCCESS)
+                        .setVersion("2.0.0")
+                        .setFilename("weather.zip")
+                        .setTotalSize(zipContent.length)
+                        .setZipChunk(com.google.protobuf.ByteString.copyFrom(zipContent))
+                        .build();
+        when(stub.downloadSkill(any())).thenReturn(Collections.singletonList(frame).iterator());
+
+        // Act
+        try (SkillLogCapture capture = SkillLogCapture.attach(PolarisSkillConnector.class, Level.DEBUG)) {
+            connector.downloadSkill(request);
+
+            // Assert
+            String logs = capture.text();
+            assertThat(logs).contains("start to download skill");
+            assertThat(logs).contains("finish download skill");
+            assertThat(logs).contains("namespace=default");
+            assertThat(logs).contains("name=weather");
+            assertThat(logs).contains("requestVersion=2.0.0");
+            assertThat(logs).contains("responseVersion=2.0.0");
+            assertThat(logs).contains("format=zip");
+            assertThat(logs).contains("filename=weather.zip");
+            assertThat(logs).contains("totalSize=" + zipContent.length);
+            assertThat(logs).contains("zipBytes=" + zipContent.length);
+            assertThat(logs).contains("connection=10.0.0.3:8094");
+            assertThat(logs).doesNotContain(new String(zipContent, StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
+     * 测试目的：GetSkill 失败日志包含定位字段和异常信息。
+     * 测试场景：RPC 抛出运行时异常。
+     * 验证内容：warn 日志含 namespace、name、version、连接地址与异常。
+     */
+    @Test
+    public void testGetSkillFailureLogContainsMetadataAndThrowable() throws Exception {
+        // Arrange
+        PolarisSkillGrpc.PolarisSkillBlockingStub stub = prepareStub();
+        Connection.ConnID connID = new Connection.ConnID(new ServiceKey("default", "skill"),
+                ClusterType.BUILTIN_CLUSTER, "10.0.0.4", 8094, "grpc");
+        when(lastConnection.getConnID()).thenReturn(connID);
+        when(stub.getSkill(any())).thenThrow(new RuntimeException("rpc-down-marker"));
+        SkillGetRequest request = new SkillGetRequest();
+        request.setNamespace("default");
+        request.setName("weather");
+        request.setVersion("3.0.0");
+
+        // Act
+        try (SkillLogCapture capture = SkillLogCapture.attach(PolarisSkillConnector.class, Level.DEBUG)) {
+            assertThatThrownBy(() -> connector.getSkill(request)).isInstanceOf(PolarisException.class);
+
+            // Assert
+            String logs = capture.text();
+            assertThat(logs).contains("fail to get skill");
+            assertThat(logs).contains("namespace=default");
+            assertThat(logs).contains("name=weather");
+            assertThat(logs).contains("version=3.0.0");
+            assertThat(logs).contains("connection=10.0.0.4:8094");
+            assertThat(logs).contains("errorCode=NETWORK_ERROR");
+            assertThat(logs).contains("error=rpc-down-marker");
+        }
+    }
+
+    /**
+     * 测试目的：DownloadSkill 失败日志包含格式、超时与连接信息。
+     * 测试场景：连接获取失败。
+     * 验证内容：warn 日志记录请求字段与 timeout，且连接为空时不抛额外异常。
+     */
+    @Test
+    public void testDownloadSkillFailureLogWhenConnectionUnavailable() throws Exception {
+        // Arrange
+        connector.init(initContext);
+        ConnectionManager realManager = getPrivateField(connector, "connectionManager");
+        ConnectionManager mockManager = mock(ConnectionManager.class);
+        when(mockManager.getConnection(anyString(), eq(ClusterType.BUILTIN_CLUSTER)))
+                .thenThrow(new PolarisException(ErrorCode.NETWORK_ERROR, "connection unavailable"));
+        setPrivateField(connector, "connectionManager", mockManager);
+        realManager.destroy();
+        SkillDownloadRequest request = new SkillDownloadRequest();
+        request.setNamespace("default");
+        request.setName("weather");
+        request.setVersion("4.0.0");
+        request.setFormat("zip");
+
+        // Act
+        try (SkillLogCapture capture = SkillLogCapture.attach(PolarisSkillConnector.class, Level.DEBUG)) {
+            assertThatThrownBy(() -> connector.downloadSkill(request)).isInstanceOf(PolarisException.class);
+
+            // Assert
+            String logs = capture.text();
+            assertThat(logs).contains("fail to download skill");
+            assertThat(logs).contains("namespace=default");
+            assertThat(logs).contains("name=weather");
+            assertThat(logs).contains("version=4.0.0");
+            assertThat(logs).contains("format=zip");
+            assertThat(logs).contains("timeout=30000ms");
+            assertThat(logs).contains("connection=null");
+            assertThat(logs).contains("errorCode=NETWORK_ERROR");
+        }
+    }
+
+    /**
+     * 测试目的：服务端非预期业务码失败日志包含 serverCode 与错误信息。
+     * 测试场景：GetSkill 返回 code=500000 与 info=boom。
+     * 验证内容：warn 日志包含 serverCode、业务错误码与错误信息。
+     */
+    @Test
+    public void testGetSkillBusinessFailureLogContainsServerCode() throws Exception {
+        // Arrange
+        PolarisSkillGrpc.PolarisSkillBlockingStub stub = prepareStub();
+        when(stub.getSkill(any())).thenReturn(PolarisSkillGRPCService.GetSkillResponse.newBuilder()
+                .setCode(500000)
+                .setInfo("boom")
+                .build());
+        SkillGetRequest request = new SkillGetRequest();
+        request.setNamespace("default");
+        request.setName("weather");
+
+        // Act
+        try (SkillLogCapture capture = SkillLogCapture.attach(PolarisSkillConnector.class, Level.DEBUG)) {
+            assertThatThrownBy(() -> connector.getSkill(request))
+                    .isInstanceOf(ServerErrorResponseException.class);
+
+            // Assert
+            String logs = capture.text();
+            assertThat(logs).contains("fail to get skill");
+            assertThat(logs).contains("serverCode=500000");
+            assertThat(logs).contains("errorCode=SERVER_EXCEPTION");
+            assertThat(logs).contains("ERR-1016(SERVER_EXCEPTION): boom");
+        }
+    }
+
+    /**
+     * 测试目的：连接对象缺少 ConnID 时成功日志仍可安全记录。
+     * 测试场景：连接非空但 getConnID 返回 null。
+     * 验证内容：调用成功且日志中 connection 为 null。
+     */
+    @Test
+    public void testGetSkillSuccessLogWhenConnectionIdIsNull() throws Exception {
+        // Arrange
+        PolarisSkillGrpc.PolarisSkillBlockingStub stub = prepareStub();
+        when(lastConnection.getConnID()).thenReturn(null);
+        SkillGetRequest request = new SkillGetRequest();
+        request.setNamespace("default");
+        request.setName("weather");
+        when(stub.getSkill(any())).thenReturn(PolarisSkillGRPCService.GetSkillResponse.newBuilder()
+                .setCode(ServerCodes.EXECUTE_SUCCESS)
+                .setContent("# skill")
+                .build());
+
+        // Act
+        try (SkillLogCapture capture = SkillLogCapture.attach(PolarisSkillConnector.class, Level.DEBUG)) {
+            SkillGetResponse response = connector.getSkill(request);
+
+            // Assert
+            assertThat(response.getContent()).isEqualTo("# skill");
+            assertThat(capture.text()).contains("finish get skill");
+            assertThat(capture.text()).contains("connection=null");
+        }
     }
 
     /**
