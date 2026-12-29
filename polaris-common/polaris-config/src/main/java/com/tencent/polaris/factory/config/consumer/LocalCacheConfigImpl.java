@@ -261,6 +261,8 @@ public class LocalCacheConfigImpl extends PluginConfigImpl implements LocalCache
                 "serviceExpireEnable=" + serviceExpireEnable +
                 ", serviceExpireTime=" + serviceExpireTime +
                 ", serviceRefreshInterval=" + serviceRefreshInterval +
+                ", serviceListRefreshInterval=" + serviceListRefreshInterval +
+                ", aiServiceListRefreshInterval=" + aiServiceListRefreshInterval +
                 ", persistEnable=" + persistEnable +
                 ", persistDir='" + persistDir + '\'' +
                 ", type='" + type + '\'' +

@@ -22,6 +22,7 @@ import com.tencent.polaris.api.config.Configuration;
 import com.tencent.polaris.api.core.ConsumerAPI;
 import com.tencent.polaris.api.exception.ErrorCode;
 import com.tencent.polaris.api.exception.PolarisException;
+import com.tencent.polaris.api.exception.ServerCodes;
 import com.tencent.polaris.api.pojo.ServiceInfo;
 import com.tencent.polaris.api.pojo.ServiceKey;
 import com.tencent.polaris.api.pojo.ServiceType;
@@ -35,10 +36,15 @@ import com.tencent.polaris.test.common.Consts;
 import com.tencent.polaris.test.common.TestUtils;
 import com.tencent.polaris.test.mock.discovery.NamingServer;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
 
 import org.assertj.core.api.Assertions;
 import org.junit.After;
@@ -131,6 +137,114 @@ public class GetServicesTest {
             Assertions.assertThatThrownBy(() -> consumer.getServices(listRequest(ServiceType.MICROSERVICE)))
                     .isInstanceOfSatisfying(PolarisException.class,
                             error -> Assertions.assertThat(error.getCode()).isEqualTo(ErrorCode.API_INVALID_ARGUMENT));
+        }
+    }
+
+    /**
+     * 验证按类型查询的参数校验以及服务端异常/类型不匹配时透传真实错误码。
+     * 测试目的：确认空 namespace 拦截，以及服务端错误或混入非目标类型服务时不再被吞为超时。
+     * 测试场景：分别模拟空 namespace、服务端返回混入其他类型的服务列表、服务端返回非成功状态码。
+     * 验证内容：依次抛出 API_INVALID_ARGUMENT、INVALID_SERVER_RESPONSE、SERVER_USER_ERROR。
+     */
+    @Test
+    public void testTypedListInvalidArgumentsAndServerErrors() {
+        Configuration configuration = TestUtils.configWithEnvAddress();
+        LocalCacheConfigImpl cache = (LocalCacheConfigImpl) configuration.getConsumer().getLocalCache();
+        cache.setPersistEnable(false);
+        addTyped("assistant", ServiceType.AI_AGENT);
+        addTyped("search", ServiceType.MCP_SERVER);
+        try (ConsumerAPI consumer = DiscoveryAPIFactory.createConsumerAPIByConfig(configuration)) {
+            GetServicesRequest blankNamespace = GetServicesRequest.builder()
+                    .namespace(" ")
+                    .serviceType(ServiceType.AI_AGENT)
+                    .build();
+            Assertions.assertThatThrownBy(() -> consumer.getServices(blankNamespace))
+                    .isInstanceOfSatisfying(PolarisException.class,
+                            error -> Assertions.assertThat(error.getCode()).isEqualTo(ErrorCode.API_INVALID_ARGUMENT));
+
+            namingServer.getNamingService().setFilterServiceListByType(false);
+            GetServicesRequest mismatched = GetServicesRequest.builder()
+                    .namespace(NAMESPACE_TEST)
+                    .serviceType(ServiceType.AI_AGENT)
+                    .timeoutMs(2000L)
+                    .build();
+            Assertions.assertThatThrownBy(() -> consumer.getServices(mismatched))
+                    .isInstanceOfSatisfying(PolarisException.class,
+                            error -> Assertions.assertThat(error.getCode())
+                                    .isEqualTo(ErrorCode.INVALID_SERVER_RESPONSE));
+
+            namingServer.getNamingService().setFilterServiceListByType(true);
+            namingServer.getNamingService().setServiceListCode(ServerCodes.NOT_FOUND_RESOURCE);
+            GetServicesRequest serverError = GetServicesRequest.builder()
+                    .namespace(NAMESPACE_TEST)
+                    .serviceType(ServiceType.MCP_SERVER)
+                    .timeoutMs(2000L)
+                    .build();
+            Assertions.assertThatThrownBy(() -> consumer.getServices(serverError))
+                    .isInstanceOfSatisfying(PolarisException.class,
+                            error -> Assertions.assertThat(error.getCode()).isEqualTo(ErrorCode.SERVER_USER_ERROR));
+        } finally {
+            namingServer.getNamingService().setFilterServiceListByType(true);
+            namingServer.getNamingService().setServiceListCode(ServerCodes.EXECUTE_SUCCESS);
+        }
+    }
+
+    /**
+     * 验证开启磁盘持久化后，重启遇到不支持类型回显的旧服务端时不会返回过期本地文件缓存。
+     * 测试目的：确认 SyncFlow 拒绝 isLoadedFromFile 的按类型服务列表并抛 API_TIMEOUT。
+     * 测试场景：首次拉取 AI_AGENT 列表并落盘，随后关闭服务端类型回显并新建 ConsumerAPI。
+     * 验证内容：新实例查询 AI_AGENT 抛出 API_TIMEOUT 而非返回旧落盘数据。
+     */
+    @Test
+    public void testTypedListIgnoresStalePersistedCacheWhenServerLacksTypeEcho() throws Exception {
+        Path persistDir = Files.createTempDirectory("polaris-typed-services-cache");
+        try {
+            addTyped("assistant", ServiceType.AI_AGENT);
+            Configuration firstConfig = TestUtils.configWithEnvAddress();
+            LocalCacheConfigImpl firstCache = (LocalCacheConfigImpl) firstConfig.getConsumer().getLocalCache();
+            firstCache.setPersistEnable(true);
+            firstCache.setPersistDir(persistDir.toString());
+            try (ConsumerAPI firstConsumer = DiscoveryAPIFactory.createConsumerAPIByConfig(firstConfig)) {
+                ServicesResponse response = firstConsumer.getServices(listRequest(ServiceType.AI_AGENT));
+                Assertions.assertThat(response.getServices()).extracting(ServiceInfo::getService)
+                        .containsExactly("assistant");
+                await(() -> hasPersistedFile(persistDir));
+            }
+
+            namingServer.getNamingService().setEchoServiceListType(false);
+            Configuration secondConfig = TestUtils.configWithEnvAddress();
+            LocalCacheConfigImpl secondCache = (LocalCacheConfigImpl) secondConfig.getConsumer().getLocalCache();
+            secondCache.setPersistEnable(true);
+            secondCache.setPersistDir(persistDir.toString());
+            try (ConsumerAPI secondConsumer = DiscoveryAPIFactory.createConsumerAPIByConfig(secondConfig)) {
+                GetServicesRequest typed = GetServicesRequest.builder()
+                        .namespace(NAMESPACE_TEST)
+                        .serviceType(ServiceType.AI_AGENT)
+                        .timeoutMs(1000L)
+                        .build();
+                Assertions.assertThatThrownBy(() -> secondConsumer.getServices(typed))
+                        .isInstanceOfSatisfying(PolarisException.class,
+                                error -> Assertions.assertThat(error.getCode()).isEqualTo(ErrorCode.API_TIMEOUT));
+            }
+        } finally {
+            namingServer.getNamingService().setEchoServiceListType(true);
+            deleteDirectory(persistDir);
+        }
+    }
+
+    private static boolean hasPersistedFile(Path dir) {
+        try (Stream<Path> files = Files.list(dir)) {
+            return files.anyMatch(path -> path.getFileName().toString().contains("ai_agent"));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static void deleteDirectory(Path dir) throws IOException {
+        if (Files.exists(dir)) {
+            try (Stream<Path> walk = Files.walk(dir)) {
+                walk.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(File::delete);
+            }
         }
     }
 

@@ -984,7 +984,18 @@ public class GrpcConnector extends DestroyableServerConnector {
     }
 
     AtomicReference<SpecStreamClient> getStreamClient(ClusterType clusterType, ServiceType serviceType) {
-        return serviceType == null ? getStreamClient(clusterType) : typedStreamClients.get(serviceType).get(clusterType);
+        AtomicReference<SpecStreamClient> result;
+        if (serviceType == null) {
+            result = getStreamClient(clusterType);
+        } else {
+            Map<ClusterType, AtomicReference<SpecStreamClient>> byCluster = typedStreamClients.get(serviceType);
+            if (byCluster == null) {
+                throw new PolarisException(ErrorCode.API_INVALID_ARGUMENT,
+                        "Unsupported service type for stream discovery: " + serviceType);
+            }
+            result = byCluster.get(clusterType);
+        }
+        return result;
     }
 
     private Collection<AtomicReference<SpecStreamClient>> allStreamClients() {

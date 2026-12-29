@@ -106,6 +106,7 @@ public class ServiceInfo implements ServiceMetadata, Comparable<ServiceInfo> {
                 "namespace='" + serviceKey.getNamespace() + '\'' +
                 ", service='" + serviceKey.getService() + '\'' +
                 ", metadata=" + metadata +
+                ", serviceType=" + serviceType +
                 '}';
     }
 

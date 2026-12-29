@@ -22,6 +22,7 @@ import com.tencent.polaris.api.pojo.RegistryCacheValue;
 import com.tencent.polaris.api.pojo.ServiceEventKey;
 import com.tencent.polaris.api.pojo.ServiceEventKey.EventType;
 import com.tencent.polaris.api.pojo.ServiceKey;
+import com.tencent.polaris.api.pojo.ServiceType;
 import com.tencent.polaris.logging.LoggerFactory;
 import com.tencent.polaris.specification.api.v1.service.manage.ResponseProto.DiscoverResponse;
 import com.tencent.polaris.specification.api.v1.service.manage.ResponseProto.DiscoverResponse.DiscoverResponseType;
@@ -60,8 +61,12 @@ public abstract class AbstractCacheHandler implements CacheHandler {
     public static CachedStatus compareMessage(EventType eventType, RegistryCacheValue oldValue,
             DiscoverResponse discoverResponse, Function<DiscoverResponse, String> getRevision) {
         Service service = discoverResponse.getService();
+        int serviceTypeValue = service.getServiceTypeValue();
+        ServiceType serviceType = eventType == EventType.SERVICE && serviceTypeValue != 0
+                ? ServiceType.fromValue(serviceTypeValue) : null;
         ServiceEventKey serviceEventKey = new ServiceEventKey(
-                new ServiceKey(service.getNamespace().getValue(), service.getName().getValue()), eventType);
+                new ServiceKey(service.getNamespace().getValue(), service.getName().getValue()),
+                eventType, serviceType);
         //判断server的错误码，是否未变更
 
         if (discoverResponse.getCode().getValue() == ServerCodes.DATA_NO_CHANGE) {

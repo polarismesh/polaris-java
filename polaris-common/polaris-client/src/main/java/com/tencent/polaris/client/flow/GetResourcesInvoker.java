@@ -226,20 +226,29 @@ public class GetResourcesInvoker implements EventCompleteNotifier, Future<Resour
      * @return 集成的异常
      */
     private PolarisException combineErrors(Collection<Throwable> errors) {
-        StringBuilder builder = new StringBuilder();
-        int retryCount = 0;
-        for (Throwable err : errors) {
-            if (err instanceof RetriableException) {
-                retryCount++;
+        PolarisException result;
+        if (errors.size() == 1) {
+            Throwable single = errors.iterator().next();
+            result = single instanceof PolarisException ? (PolarisException) single
+                    : new PolarisException(ErrorCode.SERVER_USER_ERROR, single.toString());
+        } else {
+            StringBuilder builder = new StringBuilder();
+            int retryCount = 0;
+            for (Throwable err : errors) {
+                if (err instanceof RetriableException) {
+                    retryCount++;
+                }
+                builder.append(err.toString());
+                builder.append("\n");
             }
-            builder.append(err.toString());
-            builder.append("\n");
+            if (retryCount == errors.size()) {
+                //全部都是重试，才进行重试
+                result = new RetriableException(ErrorCode.SERVER_USER_ERROR, builder.toString());
+            } else {
+                result = new PolarisException(ErrorCode.SERVER_USER_ERROR, builder.toString());
+            }
         }
-        if (retryCount == errors.size()) {
-            //全部都是重试，才进行重试
-            return new RetriableException(ErrorCode.SERVER_USER_ERROR, builder.toString());
-        }
-        return new PolarisException(ErrorCode.SERVER_USER_ERROR, builder.toString());
+        return result;
     }
 
     /**

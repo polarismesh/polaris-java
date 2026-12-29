@@ -86,4 +86,29 @@ public class ServiceInfoTest {
         Assertions.assertThat(extendedMetadata).isNotNull();
         Assertions.assertThat(extendedMetadata).isEmpty();
     }
+
+    /**
+     * 测试 ServiceInfo 的 serviceType 属性及 toString 输出。
+     * 测试目的：验证 builder 和 setter 能正确保存 serviceType 并在 toString 中展示。
+     * 测试场景：通过 builder 设置 AI_AGENT 类型并验证 getter 和 toString。
+     * 验证内容：getServiceType 返回 AI_AGENT，toString 包含 serviceType=AI_AGENT，ServiceType.fromValue 覆盖已知和未知枚举值。
+     */
+    @Test
+    public void testServiceTypeInBuilderAndToString() {
+        // Arrange & Act
+        ServiceInfo serviceInfo = ServiceInfo.builder()
+                .namespace("default")
+                .service("boba-menu")
+                .serviceType(ServiceType.AI_AGENT)
+                .build();
+
+        // Assert
+        Assertions.assertThat(serviceInfo.getServiceType()).isEqualTo(ServiceType.AI_AGENT);
+        Assertions.assertThat(serviceInfo.toString()).contains("serviceType=AI_AGENT");
+        Assertions.assertThat(ServiceType.fromValue(ServiceType.AI_AGENT.getValue())).isEqualTo(ServiceType.AI_AGENT);
+        Assertions.assertThat(ServiceType.fromValue(ServiceType.MCP_SERVER.getValue())).isEqualTo(ServiceType.MCP_SERVER);
+        Assertions.assertThat(ServiceType.fromValue(ServiceType.MICROSERVICE.getValue()))
+                .isEqualTo(ServiceType.MICROSERVICE);
+        Assertions.assertThat(ServiceType.fromValue(-1)).isNull();
+    }
 }

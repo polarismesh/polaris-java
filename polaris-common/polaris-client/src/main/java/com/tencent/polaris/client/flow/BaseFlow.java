@@ -222,6 +222,7 @@ public class BaseFlow {
         long currentTime = System.currentTimeMillis();
         long deadline = currentTime + controlParam.getTimeoutMs();
         int retryTime = 0;
+        Throwable lastError = null;
         while (currentTime < deadline) {
             if (retryTime > controlParam.getMaxRetry()) {
                 break;
@@ -237,6 +238,7 @@ public class BaseFlow {
                 currentTime = Utils.sleepUninterrupted(controlParam.getRetryIntervalMs());
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause();
+                lastError = cause;
                 LOG.error(String.format("syncGetInstances fail for services %s", paramProvider.toString()), cause);
                 if (cause instanceof RetriableException) {
                     //可重试异常，尝试进行重试
@@ -250,13 +252,20 @@ public class BaseFlow {
         }
         //远程访问超时，从本地缓存读取数据
         ResourcesResponse resourcesResponse = new ResourcesResponse();
+        if (lastError != null && null != paramProvider.getSvcEventKey()) {
+            resourcesResponse.addError(paramProvider.getSvcEventKey(), lastError);
+        }
         if (readResourcesFromLocalCache(paramProvider, extensions, resourcesResponse)) {
             return resourcesResponse;
         }
         String errMsg = String.format("timeout while waiting response for svcEventKeys %s, svcEventKey %s",
                 paramProvider.getSvcEventKeys(), paramProvider.getSvcEventKey());
         LOG.warn(errMsg);
-        return new ResourcesResponse();
+        ResourcesResponse emptyResponse = new ResourcesResponse();
+        if (lastError != null && null != paramProvider.getSvcEventKey()) {
+            emptyResponse.addError(paramProvider.getSvcEventKey(), lastError);
+        }
+        return emptyResponse;
     }
 
     private static boolean readResourcesFromLocalCache(ServiceEventKeysProvider paramProvider,

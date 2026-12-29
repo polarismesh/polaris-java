@@ -42,6 +42,7 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -169,7 +170,7 @@ public class MessagePersistHandler {
             String encodedService = URLEncoder.encode(svcEventKey.getServiceKey().getService(), "UTF-8");
             String eventType = URLEncoder.encode(svcEventKey.getEventType().toString().toLowerCase(), "UTF-8");
             ServiceType serviceType = svcEventKey.getServiceType();
-            String suffix = serviceType == null ? "" : "#" + serviceType.name().toLowerCase(java.util.Locale.ROOT);
+            String suffix = serviceType == null ? "" : "#" + serviceType.name().toLowerCase(Locale.ROOT);
             return String.format(PATTERN_SERVICE, encodedNamespace, encodedService, eventType + suffix);
         } catch (UnsupportedEncodingException e) {
             throw new AssertionError("UTF-8 is unknown");
@@ -187,7 +188,7 @@ public class MessagePersistHandler {
             String eventTypeStr = URLDecoder.decode(pieces[3], "UTF-8");
             ServiceEventKey.EventType eventType = ServiceEventKey.EventType.valueOf(eventTypeStr.toUpperCase());
             ServiceType serviceType = pieces.length > 4
-                    ? ServiceType.valueOf(pieces[4].toUpperCase(java.util.Locale.ROOT)) : null;
+                    ? ServiceType.valueOf(pieces[4].toUpperCase(Locale.ROOT)) : null;
             return new ServiceEventKey(new ServiceKey(namespace, service), eventType, serviceType);
         } catch (UnsupportedEncodingException e) {
             throw new AssertionError("UTF-8 is unknown");

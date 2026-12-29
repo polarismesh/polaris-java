@@ -219,6 +219,7 @@ public class CacheObject implements EventHandler {
                 LOG.info("OnServiceUpdate: cache {} is pending to update", svcEventKey);
                 this.registry.saveMessageToFile(serviceEventKey, (Message) message);
                 RegistryCacheValue newCachedValue = cacheHandler.messageToCacheValue(cachedValue, message, false, registry.getFlowCache());
+                // Typed service lists also notify onResourceUpdated on first remote load (cachedValue may be null).
                 if (setValue(newCachedValue, event.getPolarisRevision())
                         && (cachedStatus == CachedStatus.CacheChanged || svcEventKey.getServiceType() != null)) {
                     for (ResourceEventListener listener : resourceEventListeners) {

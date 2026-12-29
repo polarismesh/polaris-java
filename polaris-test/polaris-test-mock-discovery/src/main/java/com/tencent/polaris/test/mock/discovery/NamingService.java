@@ -59,6 +59,8 @@ public class NamingService extends PolarisGRPCGrpc.PolarisGRPCImplBase {
     private final Map<ServiceKey, ServiceProto.Service> serviceMetadata = new ConcurrentHashMap<>();
 
     private volatile boolean echoServiceListType = true;
+    private volatile boolean filterServiceListByType = true;
+    private volatile int serviceListCode = ServerCodes.EXECUTE_SUCCESS;
     private final AtomicInteger typedListNoChangeCount = new AtomicInteger();
 
     private final Map<ServiceKey, RoutingProto.Routing> serviceRoutings = new ConcurrentHashMap<>();
@@ -88,6 +90,14 @@ public class NamingService extends PolarisGRPCGrpc.PolarisGRPCImplBase {
 
     public void setEchoServiceListType(boolean echoServiceListType) {
         this.echoServiceListType = echoServiceListType;
+    }
+
+    public void setFilterServiceListByType(boolean filterServiceListByType) {
+        this.filterServiceListByType = filterServiceListByType;
+    }
+
+    public void setServiceListCode(int serviceListCode) {
+        this.serviceListCode = serviceListCode;
     }
 
     public int getTypedListNoChangeCount() {
@@ -486,7 +496,7 @@ public class NamingService extends PolarisGRPCGrpc.PolarisGRPCImplBase {
                 ServiceProto.Service listed = serviceMetadata.getOrDefault(key, ServiceProto.Service.newBuilder()
                         .setNamespace(StringValue.of(key.getNamespace())).setName(StringValue.of(key.getService()))
                         .build());
-                if (type == 0 || type == listed.getServiceTypeValue()) {
+                if (!filterServiceListByType || type == 0 || type == listed.getServiceTypeValue()) {
                     result.add(listed);
                 }
             }
@@ -495,7 +505,9 @@ public class NamingService extends PolarisGRPCGrpc.PolarisGRPCImplBase {
                 .thenComparing(item -> item.getName().getValue()));
         String revision = Integer.toString(result.hashCode());
         builder.setType(DiscoverResponseType.SERVICES);
-        if (type != 0 && query.getRevision().getValue().equals(revision)) {
+        if (serviceListCode != ServerCodes.EXECUTE_SUCCESS) {
+            builder.setCode(UInt32Value.of(serviceListCode));
+        } else if (type != 0 && query.getRevision().getValue().equals(revision)) {
             typedListNoChangeCount.incrementAndGet();
             builder.setCode(UInt32Value.of(ServerCodes.DATA_NO_CHANGE));
         } else {
