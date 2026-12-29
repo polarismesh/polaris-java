@@ -17,12 +17,15 @@
 
 package com.tencent.polaris.discovery.client.flow;
 
+import com.tencent.polaris.api.exception.ErrorCode;
 import com.tencent.polaris.api.exception.PolarisException;
 import com.tencent.polaris.api.plugin.compose.Extensions;
 import com.tencent.polaris.api.plugin.loadbalance.LoadBalancer;
 import com.tencent.polaris.api.plugin.route.RouteInfo;
 import com.tencent.polaris.api.pojo.Instance;
+import com.tencent.polaris.api.pojo.RegistryCacheValue;
 import com.tencent.polaris.api.pojo.ServiceInstances;
+import com.tencent.polaris.api.pojo.Services;
 import com.tencent.polaris.api.rpc.InstancesResponse;
 import com.tencent.polaris.api.rpc.ServiceRuleResponse;
 import com.tencent.polaris.api.rpc.ServicesResponse;
@@ -141,6 +144,11 @@ public class SyncFlow {
      */
     public ServicesResponse commonSyncGetServices(CommonServicesRequest request) throws PolarisException {
         ResourcesResponse resourcesResponse = BaseFlow.syncGetResources(extensions, false, request, request);
-        return new ServicesResponse(resourcesResponse.getServices(request.getSvcEventKey()));
+        Services services = resourcesResponse.getServices(request.getSvcEventKey());
+        if (request.getSvcEventKey().getServiceType() != null && (!services.isInitialized()
+                || (services instanceof RegistryCacheValue && ((RegistryCacheValue) services).isLoadedFromFile()))) {
+            throw new PolarisException(ErrorCode.API_TIMEOUT, "No valid response for " + request.getSvcEventKey());
+        }
+        return new ServicesResponse(services);
     }
 }

@@ -60,6 +60,8 @@ public class ServiceEventKey implements Service {
 
     private final EventType eventType;
 
+    private final ServiceType serviceType;
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -69,17 +71,28 @@ public class ServiceEventKey implements Service {
             return false;
         }
         ServiceEventKey that = (ServiceEventKey) o;
-        return Objects.equals(serviceKey, that.serviceKey) && eventType == that.eventType;
+        return Objects.equals(serviceKey, that.serviceKey) && eventType == that.eventType
+                && serviceType == that.serviceType;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(serviceKey, eventType);
+        return serviceType == null ? Objects.hash(serviceKey, eventType)
+                : Objects.hash(serviceKey, eventType, serviceType);
     }
 
     public ServiceEventKey(ServiceKey serviceKey, EventType eventType) {
+        this(serviceKey, eventType, null);
+    }
+
+    public ServiceEventKey(ServiceKey serviceKey, EventType eventType, ServiceType serviceType) {
         this.serviceKey = serviceKey;
         this.eventType = eventType;
+        this.serviceType = serviceType;
+    }
+
+    public ServiceType getServiceType() {
+        return serviceType;
     }
 
     public ServiceKey getServiceKey() {
@@ -96,6 +109,7 @@ public class ServiceEventKey implements Service {
         return "ServiceEventKey{" +
                 "serviceKey=" + serviceKey +
                 ", eventType=" + eventType +
+                (serviceType == null ? "" : ", serviceType=" + serviceType) +
                 '}';
     }
 
@@ -116,6 +130,7 @@ public class ServiceEventKey implements Service {
     public static final class ServiceEventKeyBuilder {
         private ServiceKey serviceKey;
         private EventType eventType;
+        private ServiceType serviceType;
 
         private ServiceEventKeyBuilder() {
         }
@@ -130,9 +145,13 @@ public class ServiceEventKey implements Service {
             return this;
         }
 
+        public ServiceEventKeyBuilder serviceType(ServiceType serviceType) {
+            this.serviceType = serviceType;
+            return this;
+        }
+
         public ServiceEventKey build() {
-            ServiceEventKey serviceEventKey = new ServiceEventKey(serviceKey, eventType);
-            return serviceEventKey;
+            return new ServiceEventKey(serviceKey, eventType, serviceType);
         }
     }
 }

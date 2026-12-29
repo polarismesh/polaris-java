@@ -49,6 +49,10 @@ public class LocalCacheConfigImpl extends PluginConfigImpl implements LocalCache
     private Long serviceListRefreshInterval;
 
     @JsonProperty
+    @JsonDeserialize(using = TimeStrJsonDeserializer.class)
+    private Long aiServiceListRefreshInterval;
+
+    @JsonProperty
     private Boolean persistEnable;
 
     @JsonProperty
@@ -167,6 +171,16 @@ public class LocalCacheConfigImpl extends PluginConfigImpl implements LocalCache
     }
 
     @Override
+    public long getAiServiceListRefreshInterval() {
+        return aiServiceListRefreshInterval == null ? LocalCacheConfig.super.getAiServiceListRefreshInterval()
+                : aiServiceListRefreshInterval;
+    }
+
+    public void setAiServiceListRefreshInterval(Long aiServiceListRefreshInterval) {
+        this.aiServiceListRefreshInterval = aiServiceListRefreshInterval;
+    }
+
+    @Override
     public long getPersistRetryInterval() {
         if (null == persistRetryInterval) {
             return 0;
@@ -185,6 +199,8 @@ public class LocalCacheConfigImpl extends PluginConfigImpl implements LocalCache
                 "localCache.serviceExpireTime");
         ConfigUtils.validateIntervalWithMin(serviceRefreshInterval, DefaultValues.MIN_SERVICE_REFRESH_INTERVAL_MS,
                 "localCache.serviceRefreshInterval");
+        ConfigUtils.validateIntervalWithMin(getAiServiceListRefreshInterval(),
+                DefaultValues.MIN_SERVICE_REFRESH_INTERVAL_MS, "localCache.aiServiceListRefreshInterval");
         ConfigUtils.validateNull(persistEnable, "localCache.persistEnable");
         if (persistEnable) {
             ConfigUtils.validateString(persistDir, "localCache.persistDir");
@@ -212,6 +228,9 @@ public class LocalCacheConfigImpl extends PluginConfigImpl implements LocalCache
             }
             if (null == serviceListRefreshInterval) {
                 setServiceListRefreshInterval(localCacheConfig.getServiceListRefreshInterval());
+            }
+            if (null == aiServiceListRefreshInterval) {
+                setAiServiceListRefreshInterval(localCacheConfig.getAiServiceListRefreshInterval());
             }
             if (null == persistEnable) {
                 setPersistEnable(localCacheConfig.isPersistEnable());

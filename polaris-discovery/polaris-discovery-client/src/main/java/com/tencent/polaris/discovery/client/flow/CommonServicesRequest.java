@@ -18,10 +18,14 @@
 package com.tencent.polaris.discovery.client.flow;
 
 import com.tencent.polaris.api.config.Configuration;
+import com.tencent.polaris.api.exception.ErrorCode;
+import com.tencent.polaris.api.exception.PolarisException;
 import com.tencent.polaris.api.pojo.ServiceEventKey;
 import com.tencent.polaris.api.pojo.ServiceEventKey.EventType;
 import com.tencent.polaris.api.pojo.ServiceEventKeysProvider;
 import com.tencent.polaris.api.pojo.ServiceKey;
+import com.tencent.polaris.api.pojo.ServiceType;
+import com.tencent.polaris.api.utils.StringUtils;
 import com.tencent.polaris.api.rpc.GetServicesRequest;
 import com.tencent.polaris.client.flow.BaseFlow;
 import com.tencent.polaris.client.flow.FlowControlParam;
@@ -45,6 +49,12 @@ public class CommonServicesRequest implements ServiceEventKeysProvider, FlowCont
     private GetServicesRequest request;
 
     public CommonServicesRequest(GetServicesRequest request, Configuration configuration) {
+        if (request.getServiceType() == ServiceType.MICROSERVICE) {
+            throw new PolarisException(ErrorCode.API_INVALID_ARGUMENT, "MICROSERVICE cannot be used as a list filter");
+        }
+        if (request.getServiceType() != null && StringUtils.isBlank(request.getNamespace())) {
+            throw new PolarisException(ErrorCode.API_INVALID_ARGUMENT, "namespace is required for a typed service list");
+        }
         this.request = request;
         BaseFlow.buildFlowControlParam(request, configuration, this);
     }
@@ -103,6 +113,6 @@ public class CommonServicesRequest implements ServiceEventKeysProvider, FlowCont
 
     @Override
     public ServiceEventKey getSvcEventKey() {
-        return new ServiceEventKey(new ServiceKey(request.getNamespace(), ""), EventType.SERVICE);
+        return new ServiceEventKey(new ServiceKey(request.getNamespace(), ""), eventType, request.getServiceType());
     }
 }

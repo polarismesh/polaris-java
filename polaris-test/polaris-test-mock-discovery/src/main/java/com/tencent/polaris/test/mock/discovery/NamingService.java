@@ -49,12 +49,17 @@ import org.slf4j.Logger;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class NamingService extends PolarisGRPCGrpc.PolarisGRPCImplBase {
 
     private static final Logger LOG = LoggerFactory.getLogger(NamingService.class);
 
     private final Map<ServiceKey, List<Instance>> services = new ConcurrentHashMap<>();
+    private final Map<ServiceKey, ServiceProto.Service> serviceMetadata = new ConcurrentHashMap<>();
+
+    private volatile boolean echoServiceListType = true;
+    private final AtomicInteger typedListNoChangeCount = new AtomicInteger();
 
     private final Map<ServiceKey, RoutingProto.Routing> serviceRoutings = new ConcurrentHashMap<>();
 
@@ -68,6 +73,25 @@ public class NamingService extends PolarisGRPCGrpc.PolarisGRPCImplBase {
 
     public void addService(ServiceKey serviceKey) {
         services.put(serviceKey, new ArrayList<>());
+    }
+
+    public void addService(ServiceProto.Service service) {
+        ServiceKey key = new ServiceKey(service.getNamespace().getValue(), service.getName().getValue());
+        serviceMetadata.put(key, service);
+        services.putIfAbsent(key, new ArrayList<>());
+    }
+
+    public void removeService(ServiceKey key) {
+        services.remove(key);
+        serviceMetadata.remove(key);
+    }
+
+    public void setEchoServiceListType(boolean echoServiceListType) {
+        this.echoServiceListType = echoServiceListType;
+    }
+
+    public int getTypedListNoChangeCount() {
+        return typedListNoChangeCount.get();
     }
 
     public void setRouting(ServiceKey serviceKey, RoutingProto.Routing routing) {
@@ -424,31 +448,7 @@ public class NamingService extends PolarisGRPCGrpc.PolarisGRPCImplBase {
                 builder.setType(DiscoverResponseType.RATE_LIMIT);
                 break;
             case SERVICES:
-                Set<ServiceKey> keys = services.keySet();
-                Map<String, ServiceProto.Service> tmp = new HashMap<>();
-                String namespace = req.getService().getNamespace().getValue();
-                System.out.println("get service param : " + namespace);
-                keys.removeIf(serviceKey1 -> {
-                    if (StringUtils.isBlank(namespace)) {
-                        return false;
-                    }
-                    return !Objects.equals(namespace, serviceKey1.getNamespace());
-                });
-
-                keys.forEach(key -> {
-                    tmp.put(key.getNamespace() + "##" + key.getService(), ServiceProto.Service.newBuilder()
-                            .setNamespace(StringValue.newBuilder().setValue(key.getNamespace()).build())
-                            .setName(StringValue.newBuilder().setValue(key.getService()).build())
-                            .build());
-                });
-
-                final int[] index = {0};
-                tmp.forEach((s, svc) -> {
-                    builder.addServices(index[0], svc);
-                    index[0]++;
-                });
-
-                builder.setType(DiscoverResponseType.SERVICES);
+                service = buildServiceList(builder, service);
                 break;
             case LANE:
                 if (!serviceLaneGroups.isEmpty()) {
@@ -474,6 +474,34 @@ public class NamingService extends PolarisGRPCGrpc.PolarisGRPCImplBase {
         }
         builder.setService(service);
         return builder.build();
+    }
+
+    private ServiceProto.Service buildServiceList(ResponseProto.DiscoverResponse.Builder builder,
+            ServiceProto.Service query) {
+        String namespace = query.getNamespace().getValue();
+        int type = echoServiceListType ? query.getServiceTypeValue() : 0;
+        List<ServiceProto.Service> result = new ArrayList<>();
+        for (ServiceKey key : services.keySet()) {
+            if (StringUtils.isBlank(namespace) || Objects.equals(namespace, key.getNamespace())) {
+                ServiceProto.Service listed = serviceMetadata.getOrDefault(key, ServiceProto.Service.newBuilder()
+                        .setNamespace(StringValue.of(key.getNamespace())).setName(StringValue.of(key.getService()))
+                        .build());
+                if (type == 0 || type == listed.getServiceTypeValue()) {
+                    result.add(listed);
+                }
+            }
+        }
+        result.sort(Comparator.comparing((ServiceProto.Service item) -> item.getNamespace().getValue())
+                .thenComparing(item -> item.getName().getValue()));
+        String revision = Integer.toString(result.hashCode());
+        builder.setType(DiscoverResponseType.SERVICES);
+        if (type != 0 && query.getRevision().getValue().equals(revision)) {
+            typedListNoChangeCount.incrementAndGet();
+            builder.setCode(UInt32Value.of(ServerCodes.DATA_NO_CHANGE));
+        } else {
+            builder.addAllServices(result);
+        }
+        return query.toBuilder().setServiceTypeValue(type).setRevision(StringValue.of(revision)).build();
     }
 
 

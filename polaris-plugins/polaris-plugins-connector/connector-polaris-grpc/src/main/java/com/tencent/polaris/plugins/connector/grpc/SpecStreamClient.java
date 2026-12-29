@@ -28,6 +28,7 @@ import com.tencent.polaris.api.plugin.server.ServerEvent;
 import com.tencent.polaris.api.pojo.ServiceEventKey;
 import com.tencent.polaris.api.pojo.ServiceEventKey.EventType;
 import com.tencent.polaris.api.pojo.ServiceKey;
+import com.tencent.polaris.api.pojo.ServiceType;
 import com.tencent.polaris.api.utils.CollectionUtils;
 import com.tencent.polaris.api.utils.StringUtils;
 import com.tencent.polaris.client.util.NamedThreadFactory;
@@ -186,6 +187,9 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
         builder.setNamespace(StringValue.newBuilder().setValue(serviceEventKey.getServiceKey().getNamespace()).build());
         builder.setRevision(
                 StringValue.newBuilder().setValue(serviceUpdateTask.getEventHandler().getRevision()).build());
+        if (serviceEventKey.getServiceType() != null) {
+            builder.setServiceTypeValue(serviceEventKey.getServiceType().getValue());
+        }
 
         RequestProto.DiscoverRequest.Builder req = RequestProto.DiscoverRequest.newBuilder();
         req.setType(DiscoverUtils.buildDiscoverRequestType(serviceEventKey.getEventType())); // switch
@@ -222,8 +226,14 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
             return new ValidResult(null, ErrorCode.INVALID_SERVER_RESPONSE,
                     "invalid event type " + response.getType());
         }
+        int typeValue = service.getServiceTypeValue();
+        ServiceType serviceType = eventType == EventType.SERVICE && typeValue != 0
+                ? ServiceType.fromValue(typeValue) : null;
+        if (eventType == EventType.SERVICE && typeValue != 0 && serviceType == null) {
+            return new ValidResult(null, ErrorCode.INVALID_SERVER_RESPONSE, "Unknown service type " + typeValue);
+        }
         ServiceEventKey serviceEventKey = new ServiceEventKey(
-                new ServiceKey(service.getNamespace().getValue(), service.getName().getValue()), eventType);
+                new ServiceKey(service.getNamespace().getValue(), service.getName().getValue()), eventType, serviceType);
         if (errorCode == ErrorCode.SERVER_ERROR) {
             //返回了500错误
             return new ValidResult(serviceEventKey, errorCode, "invalid event type " + response.getType());
@@ -299,9 +309,7 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
             return;
         }
         ServiceProto.Service service = response.getService();
-        ServiceKey serviceKey = new ServiceKey(service.getNamespace().getValue(), service.getName().getValue());
-        EventType eventType = DiscoverUtils.buildEventType(response.getType());
-        ServiceEventKey serviceEventKey = new ServiceEventKey(serviceKey, eventType);
+        ServiceEventKey serviceEventKey = validResult.getServiceEventKey();
         ServiceUpdateTask updateTask;
         synchronized (clientLock) {
             updateTask = removePendingTask(serviceEventKey);
@@ -315,10 +323,25 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
         } else {
             LOG.debug("[ServerConnector]request(id={}) receive response for {}", getReqId(), serviceEventKey);
         }
-        boolean svcDeleted = updateTask.notifyServerEvent(new ServerEvent(serviceEventKey, response, null));
+        PolarisException error = validateTypedList(serviceEventKey, response);
+        boolean svcDeleted = updateTask.notifyServerEvent(new ServerEvent(serviceEventKey, response, error));
         if (!svcDeleted) {
             updateTask.addUpdateTaskSet();
         }
+    }
+
+    private static PolarisException validateTypedList(ServiceEventKey key, ResponseProto.DiscoverResponse response) {
+        PolarisException error = null;
+        if (key.getServiceType() != null) {
+            int code = response.getCode().getValue();
+            if (code != ServerCodes.EXECUTE_SUCCESS && code != ServerCodes.DATA_NO_CHANGE) {
+                error = new PolarisException(ErrorCode.SERVER_USER_ERROR, "Service list discovery failed: " + code);
+            } else if (response.getServicesList().stream()
+                    .anyMatch(service -> service.getServiceTypeValue() != key.getServiceType().getValue())) {
+                error = new PolarisException(ErrorCode.INVALID_SERVER_RESPONSE, "Services do not match " + key);
+            }
+        }
+        return error;
     }
 
     @Override
