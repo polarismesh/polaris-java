@@ -20,15 +20,14 @@ package com.tencent.polaris.plugins.connector.grpc;
 import com.google.protobuf.StringValue;
 import com.google.protobuf.TextFormat;
 import com.tencent.polaris.annonation.JustForTest;
+import com.tencent.polaris.api.config.global.ClusterType;
 import com.tencent.polaris.api.exception.ErrorCode;
 import com.tencent.polaris.api.exception.PolarisException;
 import com.tencent.polaris.api.exception.ServerCodes;
-import com.tencent.polaris.api.exception.ServerErrorResponseException;
 import com.tencent.polaris.api.plugin.server.ServerEvent;
 import com.tencent.polaris.api.pojo.ServiceEventKey;
 import com.tencent.polaris.api.pojo.ServiceEventKey.EventType;
 import com.tencent.polaris.api.pojo.ServiceKey;
-import com.tencent.polaris.api.utils.CollectionUtils;
 import com.tencent.polaris.api.utils.StringUtils;
 import com.tencent.polaris.client.util.NamedThreadFactory;
 import com.tencent.polaris.factory.config.global.ServerConnectorConfigImpl;
@@ -43,7 +42,11 @@ import com.tencent.polaris.specification.api.v1.service.manage.ServiceProto;
 import io.grpc.stub.StreamObserver;
 import org.slf4j.Logger;
 
-import java.util.*;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -153,16 +156,36 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
      * @param closeSend 是否发送EOF
      */
     public void closeStream(boolean closeSend) {
-        executor.shutdownNow();
-        boolean endStreamOK = endStream.compareAndSet(false, true);
-        if (!endStreamOK) {
+        closeStream(closeSend, null);
+    }
+
+    private void closeStream(boolean closeSend, ValidResult failure) {
+        // 主动发送 EOF 后可能立即收到终止回调，只有首次关闭负责释放连接和重试。
+        if (!endStream.compareAndSet(false, true)) {
             return;
         }
-        if (closeSend) {
-            LOG.info("[ServerConnector]connection {} start to closeSend", connection.getConnID());
-            discoverClient.onCompleted();
+        executor.shutdownNow();
+        List<ServiceUpdateTask> tasks;
+        synchronized (clientLock) {
+            tasks = listPendingTasks();
+            pendingTask.clear();
         }
-        connection.release(GrpcUtil.OP_KEY_DISCOVER);
+        if (closeSend) {
+            try {
+                discoverClient.onCompleted();
+            } catch (RuntimeException e) {
+                LOG.warn("[ServerConnector]failed to close discover stream {}", reqId, e);
+            }
+        }
+        if (connection != null) {
+            connection.release(GrpcUtil.OP_KEY_DISCOVER);
+        }
+        if (failure != null) {
+            reportFailure(failure);
+        }
+        for (ServiceUpdateTask task : tasks) {
+            retryTask(task, failure);
+        }
     }
 
     private boolean isEndStream() {
@@ -197,7 +220,12 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
             LOG.debug("[ServerConnector]send request(id={}) to {} for service {}", reqId, connection.getConnID(),
                     serviceEventKey);
         }
-        discoverClient.onNext(req.build());
+        // 与关闭时取出在途任务互斥，避免半关闭后继续写入。
+        synchronized (clientLock) {
+            if (!isEndStream()) {
+                discoverClient.onNext(req.build());
+            }
+        }
     }
 
     /**
@@ -207,10 +235,6 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
      * @return 合法返回true，否则返回false
      */
     private ValidResult validMessage(ResponseProto.DiscoverResponse response) {
-        ErrorCode errorCode = ErrorCode.Success;
-        if (response.hasCode()) {
-            errorCode = ServerCodes.convertServerErrorToRpcError(response.getCode().getValue());
-        }
         ServiceProto.Service service = response.getService();
         EventType eventType = DiscoverUtils.buildEventType(response.getType());
         if (!eventType.equals(EventType.SERVICE) && (StringUtils.isEmpty(service.getNamespace().getValue())
@@ -224,12 +248,23 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
         }
         ServiceEventKey serviceEventKey = new ServiceEventKey(
                 new ServiceKey(service.getNamespace().getValue(), service.getName().getValue()), eventType);
-        if (errorCode == ErrorCode.SERVER_ERROR) {
-            //返回了500错误
-            return new ValidResult(serviceEventKey, errorCode, "invalid event type " + response.getType());
+        if (response.hasCode()) {
+            int code = response.getCode().getValue();
+            ErrorCode errorCode = ServerCodes.convertServerErrorToRpcError(code);
+            // 首次发现失败时不能写入空缓存并提前切到服务发现集群。
+            if (errorCode == ErrorCode.SERVER_ERROR || (isBuiltinCluster()
+                    && code != ServerCodes.EXECUTE_SUCCESS && code != ServerCodes.DATA_NO_CHANGE)) {
+                ErrorCode resultCode = errorCode != ErrorCode.Success ? errorCode : ErrorCode.SERVER_USER_ERROR;
+                return new ValidResult(serviceEventKey, resultCode,
+                        String.format("server returned code %d: %s", code, response.getInfo().getValue()));
+            }
         }
-
         return new ValidResult(serviceEventKey, ErrorCode.Success, "");
+    }
+
+    private boolean isBuiltinCluster() {
+        return connection != null && connection.getConnID() != null
+                && connection.getConnID().getClusterType() == ClusterType.BUILTIN_CLUSTER;
     }
 
     /**
@@ -238,7 +273,23 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
      * @param validResult 异常
      */
     public void exceptionCallback(ValidResult validResult) {
-        this.closeStream(false);
+        ServiceUpdateTask task = null;
+        if (validResult.getServiceEventKey() != null) {
+            synchronized (clientLock) {
+                task = removePendingTask(validResult.getServiceEventKey());
+            }
+        }
+        if (task == null) {
+            // 无法关联请求时放弃整条流，避免其余任务失去超时清理。
+            closeStream(true, validResult);
+        } else {
+            // 单次请求失败不影响同一条流上的其他任务。
+            reportFailure(validResult);
+            retryTask(task, validResult);
+        }
+    }
+
+    private void reportFailure(ValidResult validResult) {
         if (validResult.getMessage().contains("EOF")) {
             // print debug log when message contains "EOF" and it is not a normal exception.
             LOG.debug("[ServerConnector]exceptionCallback: errCode {}, info {}, serviceEventKey {}",
@@ -248,42 +299,22 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
                     validResult.getErrorCode(), validResult.getMessage(), validResult.getServiceEventKey());
         }
 
-        //report down
         connection.reportFail(validResult.getErrorCode());
-        List<ServiceUpdateTask> notifyTasks = new ArrayList<>();
-        synchronized (clientLock) {
-            ServiceEventKey serviceEventKey = validResult.getServiceEventKey();
-            if (null == serviceEventKey) {
-                if (CollectionUtils.isNotEmpty(pendingTask.values())) {
-                    notifyTasks.addAll(listPendingTasks());
+    }
 
-                    for (SpecTask value : pendingTask.values()) {
-                        ServiceUpdateTask task = value.task;
-                        PolarisException error = ServerErrorResponseException.build(ErrorCode.NETWORK_ERROR.getCode(),
-                                String.format("[ServerConnector]code %s, fail to query service %s from server(%s): %s",
-                                        validResult.getErrorCode(), task.getServiceEventKey(),
-                                        connection.getConnID(), validResult.getMessage()));
-                        task.notifyServerEvent(new ServerEvent(task.getServiceEventKey(), null, error));
-                    }
-
-                    pendingTask.clear();
-                }
-            } else {
-                ServiceUpdateTask task = removePendingTask(serviceEventKey);
-                if (null != task) {
-                    notifyTasks.add(task);
-                    PolarisException error = ServerErrorResponseException.build(ErrorCode.NETWORK_ERROR.getCode(),
-                            String.format("[ServerConnector]code %s, fail to query service %s from server(%s): %s",
-                                    validResult.getErrorCode(), task.getServiceEventKey(),
-                                    connection.getConnID(), validResult.getMessage()));
-                    task.notifyServerEvent(new ServerEvent(task.getServiceEventKey(), null, error));
-
-                }
+    private void retryTask(ServiceUpdateTask task, ValidResult failure) {
+        if (failure != null) {
+            ServiceEventKey key = task.getServiceEventKey();
+            PolarisException error = new PolarisException(failure.getErrorCode(),
+                    String.format("[ServerConnector]fail to query service %s from server(%s): %s",
+                            key, connection.getConnID(), failure.getMessage()));
+            try {
+                task.notifyServerEvent(new ServerEvent(key, null, error));
+            } catch (RuntimeException e) {
+                LOG.warn("[ServerConnector]failed to notify task {}", key, e);
             }
         }
-        for (ServiceUpdateTask notifyTask : notifyTasks) {
-            notifyTask.retry();
-        }
+        task.retry();
     }
 
     /**
@@ -292,6 +323,9 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
      * @param response 应答说
      */
     public void onNext(ResponseProto.DiscoverResponse response) {
+        if (isEndStream()) {
+            return;
+        }
         lastRecvTimeMs.set(System.currentTimeMillis());
         ValidResult validResult = validMessage(response);
         if (validResult.errorCode != ErrorCode.Success) {
@@ -299,9 +333,7 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
             return;
         }
         ServiceProto.Service service = response.getService();
-        ServiceKey serviceKey = new ServiceKey(service.getNamespace().getValue(), service.getName().getValue());
-        EventType eventType = DiscoverUtils.buildEventType(response.getType());
-        ServiceEventKey serviceEventKey = new ServiceEventKey(serviceKey, eventType);
+        ServiceEventKey serviceEventKey = validResult.getServiceEventKey();
         ServiceUpdateTask updateTask;
         synchronized (clientLock) {
             updateTask = removePendingTask(serviceEventKey);
@@ -323,15 +355,15 @@ public class SpecStreamClient implements StreamObserver<ResponseProto.DiscoverRe
 
     @Override
     public void onError(Throwable throwable) {
-        exceptionCallback(new ValidResult(null, ErrorCode.NETWORK_ERROR,
+        closeStream(false, new ValidResult(null, ErrorCode.NETWORK_ERROR,
                 String.format("stream %s received error from server(%s), error is %s", getReqId(),
-                        connection.getConnID().toString(), throwable.getMessage())));
+                        connection.getConnID(), throwable.getMessage())));
     }
 
     @Override
     public void onCompleted() {
-        exceptionCallback(new ValidResult(null, ErrorCode.NETWORK_ERROR,
-                String.format("stream %s EOF by server(%s)", getReqId(), connection.getConnID().toString())));
+        closeStream(false, new ValidResult(null, ErrorCode.NETWORK_ERROR,
+                String.format("stream %s EOF by server(%s)", getReqId(), connection.getConnID())));
     }
 
     /**
