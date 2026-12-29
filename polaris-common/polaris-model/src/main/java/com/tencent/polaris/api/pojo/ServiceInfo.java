@@ -37,6 +37,16 @@ public class ServiceInfo implements ServiceMetadata, Comparable<ServiceInfo> {
 
     private String revision;
 
+    private ServiceType serviceType;
+
+    public ServiceType getServiceType() {
+        return serviceType;
+    }
+
+    public void setServiceType(ServiceType serviceType) {
+        this.serviceType = serviceType;
+    }
+
     @Override
     public String getNamespace() {
         return serviceKey.getNamespace();
@@ -96,6 +106,7 @@ public class ServiceInfo implements ServiceMetadata, Comparable<ServiceInfo> {
                 "namespace='" + serviceKey.getNamespace() + '\'' +
                 ", service='" + serviceKey.getService() + '\'' +
                 ", metadata=" + metadata +
+                ", serviceType=" + serviceType +
                 '}';
     }
 
@@ -117,6 +128,7 @@ public class ServiceInfo implements ServiceMetadata, Comparable<ServiceInfo> {
         private Map<String, String> metadata;
         private List<ExtendedMetadata> extendedMetadata;
         private String revision;
+        private ServiceType serviceType;
 
         private ServiceInfoBuilder() {
         }
@@ -146,6 +158,11 @@ public class ServiceInfo implements ServiceMetadata, Comparable<ServiceInfo> {
             return this;
         }
 
+        public ServiceInfoBuilder serviceType(ServiceType serviceType) {
+            this.serviceType = serviceType;
+            return this;
+        }
+
         public ServiceInfo build() {
             ServiceInfo serviceInfo = new ServiceInfo();
             serviceInfo.setNamespace(namespace);
@@ -153,6 +170,7 @@ public class ServiceInfo implements ServiceMetadata, Comparable<ServiceInfo> {
             serviceInfo.setMetadata(this.metadata);
             serviceInfo.setExtendedMetadata(this.extendedMetadata);
             serviceInfo.setRevision(this.revision);
+            serviceInfo.setServiceType(this.serviceType);
             return serviceInfo;
         }
     }

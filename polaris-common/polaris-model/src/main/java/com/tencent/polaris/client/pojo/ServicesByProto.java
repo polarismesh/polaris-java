@@ -21,6 +21,7 @@ import com.tencent.polaris.api.pojo.RegistryCacheValue;
 import com.tencent.polaris.api.pojo.ServiceEventKey.EventType;
 import com.tencent.polaris.api.pojo.ServiceInfo;
 import com.tencent.polaris.api.pojo.ServiceKey;
+import com.tencent.polaris.api.pojo.ServiceType;
 import com.tencent.polaris.api.pojo.Services;
 import com.tencent.polaris.api.utils.CollectionUtils;
 import com.tencent.polaris.specification.api.v1.service.manage.ResponseProto;
@@ -45,6 +46,8 @@ public class ServicesByProto implements Services, RegistryCacheValue {
 
     private final int hashCode;
 
+    private final String revision;
+
     private ServiceKey svcKey;
 
     public ServicesByProto() {
@@ -53,6 +56,7 @@ public class ServicesByProto implements Services, RegistryCacheValue {
         this.initialized = false;
         this.loadedFromFile = false;
         this.hashCode = 0;
+        this.revision = "";
     }
 
     public ServicesByProto(List<ServiceInfo> services) {
@@ -61,6 +65,7 @@ public class ServicesByProto implements Services, RegistryCacheValue {
         this.initialized = true;
         this.loadedFromFile = false;
         this.hashCode = 0;
+        this.revision = "";
     }
 
     public ServicesByProto(ResponseProto.DiscoverResponse response, boolean loadFromFile) {
@@ -81,6 +86,7 @@ public class ServicesByProto implements Services, RegistryCacheValue {
                         .extendedMetadata(ServiceMetadataConverter.toExtendedMetadata(
                                 service.getExtendedMetadataList()))
                         .revision(service.getRevision().getValue())
+                        .serviceType(ServiceType.fromValue(service.getServiceTypeValue()))
                         .build());
                 originServicesList.add(service);
             });
@@ -89,6 +95,12 @@ public class ServicesByProto implements Services, RegistryCacheValue {
         this.hashCode = Objects.hash(tmpServices);
         this.initialized = true;
         this.loadedFromFile = loadFromFile;
+        this.revision = getListRevision(response);
+    }
+
+    public static String getListRevision(ResponseProto.DiscoverResponse response) {
+        int serviceType = response.getService().getServiceTypeValue();
+        return serviceType == 0 ? "" : response.getService().getRevision().getValue();
     }
 
     @Override
@@ -108,7 +120,7 @@ public class ServicesByProto implements Services, RegistryCacheValue {
 
     @Override
     public String getRevision() {
-        return "";
+        return revision;
     }
 
     public ServiceKey getSvcKey() {

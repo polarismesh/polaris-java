@@ -53,6 +53,13 @@ public interface LocalCacheConfig extends PluginConfig, Verifier {
     long getServiceListRefreshInterval();
 
     /**
+     * Gets the refresh interval in milliseconds for service lists filtered by AI service type.
+     */
+    default long getAiServiceListRefreshInterval() {
+        return 5000L;
+    }
+
+    /**
      * services.consumer.localCache.type
      * 本地缓存类型，可修改成具体的缓存插件名
      *

@@ -22,6 +22,7 @@ import com.tencent.polaris.api.pojo.RegistryCacheValue;
 import com.tencent.polaris.api.pojo.ServiceEventKey;
 import com.tencent.polaris.api.pojo.ServiceEventKey.EventType;
 import com.tencent.polaris.api.pojo.ServiceKey;
+import com.tencent.polaris.api.pojo.ServiceType;
 import com.tencent.polaris.logging.LoggerFactory;
 import com.tencent.polaris.specification.api.v1.service.manage.ResponseProto.DiscoverResponse;
 import com.tencent.polaris.specification.api.v1.service.manage.ResponseProto.DiscoverResponse.DiscoverResponseType;
@@ -60,8 +61,12 @@ public abstract class AbstractCacheHandler implements CacheHandler {
     public static CachedStatus compareMessage(EventType eventType, RegistryCacheValue oldValue,
             DiscoverResponse discoverResponse, Function<DiscoverResponse, String> getRevision) {
         Service service = discoverResponse.getService();
+        int serviceTypeValue = service.getServiceTypeValue();
+        ServiceType serviceType = eventType == EventType.SERVICE && serviceTypeValue != 0
+                ? ServiceType.fromValue(serviceTypeValue) : null;
         ServiceEventKey serviceEventKey = new ServiceEventKey(
-                new ServiceKey(service.getNamespace().getValue(), service.getName().getValue()), eventType);
+                new ServiceKey(service.getNamespace().getValue(), service.getName().getValue()),
+                eventType, serviceType);
         //判断server的错误码，是否未变更
 
         if (discoverResponse.getCode().getValue() == ServerCodes.DATA_NO_CHANGE) {
@@ -84,7 +89,7 @@ public abstract class AbstractCacheHandler implements CacheHandler {
             // 如果当前的请求返回是获取服务列表
             // 因为 server 对于 sdk 获取服务列表支持根据 metadata、business、namespace 字段进行筛选操作，无法告知 SDK 一个准确的
             // revision 值，因此对于 SERVICES 类型的请求，默认直接强制更新 cache 数据
-            if (discoverResponse.getType() == DiscoverResponseType.SERVICES) {
+            if (discoverResponse.getType() == DiscoverResponseType.SERVICES && newRevision.isEmpty()) {
                 cachedStatus = CachedStatus.CacheChanged;
             } else {
                 cachedStatus = oldRevision.equals(newRevision) && !oldLoadedFromFile ? CachedStatus.CacheNotChanged

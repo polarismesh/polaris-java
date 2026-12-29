@@ -36,6 +36,7 @@ import com.tencent.polaris.api.plugin.server.*;
 import com.tencent.polaris.api.pojo.ServiceEventKey;
 import com.tencent.polaris.api.pojo.ServiceEventKey.EventType;
 import com.tencent.polaris.api.pojo.ServiceKey;
+import com.tencent.polaris.api.pojo.ServiceType;
 import com.tencent.polaris.api.utils.StringUtils;
 import com.tencent.polaris.api.utils.ThreadPoolUtils;
 import com.tencent.polaris.client.pojo.ServiceRuleByProto;
@@ -79,6 +80,8 @@ public class GrpcConnector extends DestroyableServerConnector {
     private static final Logger LOG = LoggerFactory.getLogger(GrpcConnector.class);
 
     private final Map<ClusterType, AtomicReference<SpecStreamClient>> streamClients = new HashMap<>();
+    private final Map<ServiceType, Map<ClusterType, AtomicReference<SpecStreamClient>>> typedStreamClients =
+            new EnumMap<>(ServiceType.class);
     private long messageTimeoutMs;
     private ConnectionManager connectionManager;
     private long connectionIdleTimeoutMs;
@@ -190,6 +193,12 @@ public class GrpcConnector extends DestroyableServerConnector {
         buildInExecutor.setMaximumPoolSize(1);
         streamClients.put(ClusterType.BUILTIN_CLUSTER, new AtomicReference<>());
         streamClients.put(ClusterType.SERVICE_DISCOVER_CLUSTER, new AtomicReference<>());
+        for (ServiceType type : EnumSet.of(ServiceType.AI_AGENT, ServiceType.MCP_SERVER)) {
+            Map<ClusterType, AtomicReference<SpecStreamClient>> clients = new EnumMap<>(ClusterType.class);
+            clients.put(ClusterType.BUILTIN_CLUSTER, new AtomicReference<>());
+            clients.put(ClusterType.SERVICE_DISCOVER_CLUSTER, new AtomicReference<>());
+            typedStreamClients.put(type, clients);
+        }
         updateServiceExecutor = new ScheduledThreadPoolExecutor(1,
                 new NamedThreadFactory(getName() + "-update-service"));
         updateServiceExecutor.setMaximumPoolSize(1);
@@ -974,6 +983,27 @@ public class GrpcConnector extends DestroyableServerConnector {
         return streamClients.get(clusterType);
     }
 
+    AtomicReference<SpecStreamClient> getStreamClient(ClusterType clusterType, ServiceType serviceType) {
+        AtomicReference<SpecStreamClient> result;
+        if (serviceType == null) {
+            result = getStreamClient(clusterType);
+        } else {
+            Map<ClusterType, AtomicReference<SpecStreamClient>> byCluster = typedStreamClients.get(serviceType);
+            if (byCluster == null) {
+                throw new PolarisException(ErrorCode.API_INVALID_ARGUMENT,
+                        "Unsupported service type for stream discovery: " + serviceType);
+            }
+            result = byCluster.get(clusterType);
+        }
+        return result;
+    }
+
+    private Collection<AtomicReference<SpecStreamClient>> allStreamClients() {
+        List<AtomicReference<SpecStreamClient>> clients = new ArrayList<>(streamClients.values());
+        typedStreamClients.values().forEach(byCluster -> clients.addAll(byCluster.values()));
+        return clients;
+    }
+
     public long getConnectionIdleTimeoutMs() {
         return connectionIdleTimeoutMs;
     }
@@ -985,7 +1015,7 @@ public class GrpcConnector extends DestroyableServerConnector {
 
         @Override
         public void run() {
-            for (AtomicReference<SpecStreamClient> streamClientRef : streamClients.values()) {
+            for (AtomicReference<SpecStreamClient> streamClientRef : allStreamClients()) {
                 SpecStreamClient streamClient = streamClientRef.get();
                 if (null == streamClient) {
                     continue;
@@ -996,7 +1026,7 @@ public class GrpcConnector extends DestroyableServerConnector {
     }
 
     private void destroyStreamClient() {
-        for (AtomicReference<SpecStreamClient> streamClientRef : streamClients.values()) {
+        for (AtomicReference<SpecStreamClient> streamClientRef : allStreamClients()) {
             SpecStreamClient streamClient = streamClientRef.get();
             if (null == streamClient) {
                 continue;

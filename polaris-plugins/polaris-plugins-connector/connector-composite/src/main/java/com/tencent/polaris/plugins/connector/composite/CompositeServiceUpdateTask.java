@@ -92,6 +92,9 @@ public class CompositeServiceUpdateTask extends ServiceUpdateTask {
                 mainConnectorType = SERVER_CONNECTOR_GRPC;
                 ifMainConnectorTypeSet = true;
             }
+            if (serviceEventKey.getServiceType() != null) {
+                continue;
+            }
             if (SERVER_CONNECTOR_CONSUL.equals(sc.getName()) && sc.isDiscoveryEnable()) {
                 subServiceUpdateTaskMap.put(SERVER_CONNECTOR_CONSUL, new ConsulServiceUpdateTask(serviceEventHandler, sc));
                 if (!ifMainConnectorTypeSet) {
@@ -177,7 +180,7 @@ public class CompositeServiceUpdateTask extends ServiceUpdateTask {
                 LOG.debug("[CompositeServerConnector]subtask {} for service {} has been notified", serverEventConnectorType, this);
             }
             boolean shouldTest = false;
-            if (null == serverEvent.getError()) {
+            if (null == serverEvent.getError() && serviceEventKey.getServiceType() == null) {
                 try {
                     if (serverEvent.getValue() instanceof DiscoverResponse) {
                         DiscoverResponse discoverResponse = (DiscoverResponse) serverEvent.getValue();

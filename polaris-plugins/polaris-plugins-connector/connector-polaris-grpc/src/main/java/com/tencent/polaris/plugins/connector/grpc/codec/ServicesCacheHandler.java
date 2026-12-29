@@ -34,7 +34,7 @@ public class ServicesCacheHandler extends AbstractCacheHandler {
 
     @Override
     protected String getRevision(DiscoverResponse discoverResponse) {
-        return "";
+        return ServicesByProto.getListRevision(discoverResponse);
     }
 
     @Override

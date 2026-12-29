@@ -75,7 +75,8 @@ public class GrpcServiceUpdateTask extends ServiceUpdateTask {
                 grpcConnector.retryServiceUpdateTask(serviceUpdateTask);
                 return;
             }
-            AtomicReference<SpecStreamClient> streamClientAtomicReference = grpcConnector.getStreamClient(clusterType);
+            AtomicReference<SpecStreamClient> streamClientAtomicReference = grpcConnector.getStreamClient(
+                    clusterType, serviceUpdateTask.getServiceEventKey().getServiceType());
             SpecStreamClient specStreamClient = streamClientAtomicReference.get();
             boolean available = checkStreamClientAvailable(specStreamClient, serviceUpdateTask);
             if (!available) {

@@ -157,7 +157,12 @@ public class CompositeConnector extends DestroyableServerConnector {
     public void registerServiceHandler(ServiceEventHandler handler) throws PolarisException {
         checkDestroyed();
         ServiceEventKey serviceEventKey = handler.getServiceEventKey();
-        if (!checkEventSupported(serviceEventKey.getEventType())) {
+        if (serviceEventKey.getServiceType() != null) {
+            DestroyableServerConnector polaris = getServerConnectorByType(DefaultPlugins.SERVER_CONNECTOR_GRPC);
+            if (polaris == null || !polaris.isDiscoveryEnable()) {
+                throw new PolarisException(ErrorCode.API_INVALID_ARGUMENT, "Typed service lists require Polaris discovery");
+            }
+        } else if (!checkEventSupported(serviceEventKey.getEventType())) {
             LOG.info("[CompositeConnector] not supported event type for {}", serviceEventKey);
             handler.getEventHandler()
                     .onEventUpdate(new ServerEvent(serviceEventKey, DiscoverUtils.buildEmptyResponse(serviceEventKey), null));

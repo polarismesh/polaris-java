@@ -123,6 +123,8 @@ public class InMemoryRegistry extends Destroyable implements LocalRegistry {
      */
     private long serviceListRefreshIntervalMs;
 
+    private long aiServiceListRefreshIntervalMs;
+
     /**
      * 启用本地文件缓存
      */
@@ -332,7 +334,8 @@ public class InMemoryRegistry extends Destroyable implements LocalRegistry {
         } else {
             // 拉取服务列表的间隔时间参数跟其它资源独立
             if (eventHandler.getServiceEventKey().getEventType() == EventType.SERVICE) {
-                eventHandler.setRefreshInterval(serviceListRefreshIntervalMs);
+                eventHandler.setRefreshInterval(eventHandler.getServiceEventKey().getServiceType() == null
+                        ? serviceListRefreshIntervalMs : aiServiceListRefreshIntervalMs);
             } else {
                 eventHandler.setRefreshInterval(serviceRefreshIntervalMs);
             }
@@ -494,6 +497,8 @@ public class InMemoryRegistry extends Destroyable implements LocalRegistry {
         this.serviceRefreshIntervalMs = ctx.getConfig().getConsumer().getLocalCache().getServiceRefreshInterval();
         this.serviceListRefreshIntervalMs = ctx.getConfig().getConsumer().getLocalCache()
                 .getServiceListRefreshInterval();
+        this.aiServiceListRefreshIntervalMs = ctx.getConfig().getConsumer().getLocalCache()
+                .getAiServiceListRefreshInterval();
         boolean configPersistEnable = ctx.getConfig().getConsumer().getLocalCache().isPersistEnable();
         persistEnable = configPersistEnable && StringUtils.isNotBlank(persistDir);
         //启动本地缓存

@@ -17,6 +17,7 @@
 
 package com.tencent.polaris.api.rpc;
 
+import com.tencent.polaris.api.pojo.ServiceType;
 import java.util.Map;
 import java.util.Objects;
 
@@ -30,6 +31,19 @@ public class GetServicesRequest extends RequestBaseEntity {
     private String namespace;
 
     private Map<String, String> metadata;
+
+    private ServiceType serviceType;
+
+    /**
+     * Gets the optional service type filter. A null value does not restrict the type.
+     */
+    public ServiceType getServiceType() {
+        return serviceType;
+    }
+
+    public void setServiceType(ServiceType serviceType) {
+        this.serviceType = serviceType;
+    }
 
     @Override
     public String getNamespace() {
@@ -54,6 +68,7 @@ public class GetServicesRequest extends RequestBaseEntity {
         return "GetServicesRequest{" +
                 "namespace='" + namespace + '\'' +
                 ", metadata=" + metadata +
+                ", serviceType=" + serviceType +
                 '}';
     }
 
@@ -67,12 +82,12 @@ public class GetServicesRequest extends RequestBaseEntity {
         }
         GetServicesRequest request = (GetServicesRequest) o;
         return Objects.equals(getNamespace(), request.getNamespace()) && Objects.equals(getMetadata(),
-                request.getMetadata());
+                request.getMetadata()) && serviceType == request.serviceType;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(getNamespace(), getMetadata());
+        return Objects.hash(getNamespace(), getMetadata(), serviceType);
     }
 
     public static GetServicesRequestBuilder builder() {
@@ -85,6 +100,7 @@ public class GetServicesRequest extends RequestBaseEntity {
         private String namespace;
         private long timeoutMs;
         private Map<String, String> metadata;
+        private ServiceType serviceType;
 
         private GetServicesRequestBuilder() {
         }
@@ -109,6 +125,11 @@ public class GetServicesRequest extends RequestBaseEntity {
             return this;
         }
 
+        public GetServicesRequestBuilder serviceType(ServiceType serviceType) {
+            this.serviceType = serviceType;
+            return this;
+        }
+
         public GetServicesRequest build() {
             GetServicesRequest getServicesRequest = new GetServicesRequest();
             getServicesRequest.setService(service);
@@ -116,6 +137,7 @@ public class GetServicesRequest extends RequestBaseEntity {
             getServicesRequest.setTimeoutMs(timeoutMs);
             getServicesRequest.setNamespace(namespace);
             getServicesRequest.setMetadata(metadata);
+            getServicesRequest.setServiceType(serviceType);
             return getServicesRequest;
         }
     }
